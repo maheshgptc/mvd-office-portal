@@ -70,13 +70,25 @@ class SupabaseService {
 
     try {
       this.client = supabase.createClient(this.config.url, this.config.anonKey, {
-        auth: { persistSession: false }
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true
+        }
       });
       console.log('Supabase client initialized successfully.');
-      this.setupRealtimeSubscription();
     } catch (err) {
       console.error('Failed to initialize Supabase client:', err);
       this.status = 'error';
+    }
+  }
+
+  teardownRealtimeSubscription() {
+    if (this.client && this.channel) {
+      try {
+        this.client.removeChannel(this.channel);
+      } catch (e) {}
+      this.channel = null;
     }
   }
 
@@ -377,6 +389,7 @@ class SupabaseService {
       });
 
       this.currentData = transformedRecords;
+      this.data = { offices: transformedRecords };
       this.status = 'connected';
       this.setLastUpdated();
 
@@ -615,59 +628,142 @@ class SupabaseService {
   }
 
   /* =========================================================================
-     ADMIN & CMS SCHEMA MANAGEMENT (MODULES -> MENUS -> FIELDS)
+     SUPABASE AUTH & AUTHORIZED_USERS ALLOWLIST VERIFICATION
      ========================================================================= */
 
-  /**
-   * Verify Admin Credentials
-   */
-  async verifyAdminLogin(email, password) {
-    if (!this.client) this.initClient();
-    
-    const trimmedEmail = (email || '').trim().toLowerCase();
-    const trimmedPass = (password || '').trim();
+  getOAuthRedirectUrl() {
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return window.location.origin;
+    }
+    return 'https://mvdoffice.vercel.app';
+  }
 
-    // Required Admin Credentials
-    if (
-      (trimmedEmail === 'mvdaicell@gmail.com' || trimmedEmail === 'mvdaicell') &&
-      trimmedPass === 'A!ce//@2026'
-    ) {
+  async signInWithGoogle() {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    return await this.client.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: this.getOAuthRedirectUrl()
+      }
+    });
+  }
+
+  async signInWithPassword(emailOrUsername, password) {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    let email = (emailOrUsername || '').trim().toLowerCase();
+    if (email === 'mvdaicell') {
+      email = 'mvdaicell@gmail.com';
+    }
+
+    return await this.client.auth.signInWithPassword({
+      email,
+      password: (password || '').trim()
+    });
+  }
+
+  async signOut() {
+    this.teardownRealtimeSubscription();
+    this.currentData = [];
+    this.data = { offices: [] };
+    if (!this.client) this.initClient();
+    if (!this.client) return;
+    await this.client.auth.signOut();
+  }
+
+  async getSession() {
+    if (!this.client) this.initClient();
+    if (!this.client) return null;
+    const { data, error } = await this.client.auth.getSession();
+    if (error) throw error;
+    return data?.session || null;
+  }
+
+  /**
+   * Verify authenticated email against public.authorized_users (case-insensitive)
+   * Returns { authorized: boolean, user?: object, error?: string }
+   */
+  async verifyAuthorizedUser(email) {
+    if (!this.client) this.initClient();
+    if (!this.client) {
+      return { authorized: false, error: 'Supabase client not initialized.' };
+    }
+
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    if (!normalizedEmail) {
       return {
-        success: true,
-        user: {
-          id: 'usr_mvdaicell',
-          email: 'mvdaicell@gmail.com',
-          full_name: 'MVD AI Cell Administrator',
-          role: 'super_admin',
-          designation: 'State Administrator',
-          district: 'Statewide'
-        }
+        authorized: false,
+        error: 'Access Denied: Your email is not authorized for the MVD Office Portal. Contact the IT Wing Administrator.'
       };
     }
 
     try {
-      if (this.client) {
-        const { data, error } = await this.client
-          .from('portal_users')
-          .select('id, email, full_name, role, designation, district, is_active, password')
-          .eq('email', trimmedEmail)
-          .maybeSingle();
+      const { data, error } = await this.client
+        .from('authorized_users')
+        .select('id, email, full_name, role, assigned_office_code, assigned_office_id, is_active')
+        .eq('email', normalizedEmail);
 
-        if (!error && data) {
-          if (data.password === trimmedPass) {
-            const user = { ...data };
-            delete user.password;
-            return { success: true, user };
-          } else {
-            return { success: false, error: 'Incorrect password for this user.' };
-          }
+      let matched = null;
+      if (!error && Array.isArray(data) && data.length > 0) {
+        matched = data.find(r => (r.email || '').trim().toLowerCase() === normalizedEmail) || null;
+      }
+
+      if (!matched) {
+        // Fallback case-insensitive check in case an admin inserted mixed-case manually
+        const { data: ilikeRows, error: ilikeErr } = await this.client
+          .from('authorized_users')
+          .select('id, email, full_name, role, assigned_office_code, assigned_office_id, is_active')
+          .ilike('email', normalizedEmail);
+
+        if (!ilikeErr && Array.isArray(ilikeRows)) {
+          matched = ilikeRows.find(r => (r.email || '').trim().toLowerCase() === normalizedEmail) || null;
         }
       }
-    } catch (e) {
-      console.warn('Database user check failed, using fallback check:', e);
-    }
 
-    return { success: false, error: 'Invalid username or password. Access denied.' };
+      if (!matched || matched.is_active === false) {
+        return {
+          authorized: false,
+          error: 'Access Denied: Your email is not authorized for the MVD Office Portal. Contact the IT Wing Administrator.'
+        };
+      }
+
+      return {
+        authorized: true,
+        user: {
+          id: matched.id,
+          email: matched.email,
+          full_name: matched.full_name || matched.email,
+          role: matched.role === 'Admin' ? 'Admin' : 'Office Viewer',
+          assigned_office_code: matched.assigned_office_code || null,
+          assigned_office_id: matched.assigned_office_id || null,
+          is_active: matched.is_active
+        }
+      };
+    } catch (err) {
+      console.error('Authorization verification error:', err);
+      return {
+        authorized: false,
+        error: 'Access Denied: Your email is not authorized for the MVD Office Portal. Contact the IT Wing Administrator.'
+      };
+    }
+  }
+
+  /**
+   * Fetch all authorized_users (Admin only via RLS)
+   */
+  async getAuthorizedUsers() {
+    if (!this.client) this.initClient();
+    const { data, error } = await this.client
+      .from('authorized_users')
+      .select('id, email, full_name, role, assigned_office_code, assigned_office_id, is_active, created_at')
+      .order('role', { ascending: true })
+      .order('email', { ascending: true });
+    if (error) throw error;
+    return data || [];
   }
 
   // --- MODULES CRUD ---

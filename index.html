@@ -18,9 +18,66 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 
   <!-- Core Stylesheet -->
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+
+  <!-- ======================================================== -->
+  <!-- RESTRICTED LOGIN GATE (/login)                           -->
+  <!-- ======================================================== -->
+  <div id="auth-login-screen" class="auth-login-screen">
+    <div class="auth-login-card">
+      <div class="auth-brand-header">
+        <img src="/assets/mvd_logo.png" alt="MVD Kerala Emblem" class="auth-emblem" onerror="this.style.display='none'">
+        <div class="auth-kicker"><i class="fa-solid fa-shield-halved text-gold"></i> MOTOR VEHICLES DEPARTMENT • KERALA</div>
+        <h1 class="auth-title">MVD Office Data Portal</h1>
+        <p class="auth-subtitle">State Transport Authority Command &amp; Monitoring MIS</p>
+      </div>
+
+      <div class="auth-restricted-notice">
+        <i class="fa-solid fa-lock"></i>
+        <span>Restricted Departmental Access — Approved <strong>authorized_users</strong> Only</span>
+      </div>
+
+      <div id="portal-auth-error" class="auth-error-banner hidden" role="alert"></div>
+
+      <!-- Method 1: Google OAuth -->
+      <button type="button" id="btn-google-oauth-login" class="btn-google-oauth" onclick="window.RTO_APP.loginWithGoogle()">
+        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        </svg>
+        <span>Login with Google</span>
+      </button>
+
+      <div class="auth-divider"><span>OR SIGN IN WITH EMAIL &amp; PASSWORD</span></div>
+
+      <!-- Method 2: Email / Username & Password -->
+      <form id="portal-login-form" onsubmit="window.RTO_APP.loginWithPassword(event)">
+        <div class="form-group">
+          <label for="portal-login-email"><i class="fa-solid fa-envelope"></i> Email / Username</label>
+          <input type="text" id="portal-login-email" class="form-control" placeholder="e.g. mvdaicell@gmail.com" required autocomplete="username">
+        </div>
+        <div class="form-group mt-3">
+          <label for="portal-login-password"><i class="fa-solid fa-key"></i> Password</label>
+          <input type="password" id="portal-login-password" class="form-control" placeholder="Enter your password" required autocomplete="current-password">
+        </div>
+        <button type="submit" id="btn-portal-login-submit" class="btn btn-primary auth-submit-btn mt-4">
+          <i class="fa-solid fa-right-to-bracket"></i> Sign In to Portal
+        </button>
+      </form>
+
+      <div class="auth-login-footer">
+        <p><i class="fa-solid fa-circle-info"></i> Open sign-ups are disabled. Accounts must be pre-approved in <code>authorized_users</code>.</p>
+        <span class="text-xs text-muted">All rights reserved. Page developed by "Data AI Foundry - MVD Keralam"</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Authenticated Portal Shell (Hidden until verified against Supabase Auth + authorized_users) -->
+  <div id="authenticated-portal-wrapper" class="hidden">
 
   <!-- Top Admin Alert Bar (Visible when in Admin Mode) -->
   <div class="admin-banner-bar hidden" id="admin-active-bar">
@@ -44,7 +101,7 @@
       <button class="mobile-toggle-btn" id="mobile-toggle-btn" onclick="document.body.classList.toggle('sidebar-open'); document.body.classList.toggle('sidebar-collapsed');" title="Toggle Menu">
         <i class="fa-solid fa-bars"></i>
       </button>
-      <img src="assets/mvd_logo.png" alt="State Transport Authority Emblem" class="govt-emblem" onerror="this.style.display='none'">
+      <img src="/assets/mvd_logo.png" alt="State Transport Authority Emblem" class="govt-emblem" onerror="this.style.display='none'">
       <div class="header-titles">
         <div class="govt-subhead"><i class="fa-solid fa-shield-halved text-gold"></i> STATE TRANSPORT DEPARTMENT • COMMAND & CONTROL MIS</div>
         <h1 class="govt-head">RTO OFFICE INFRASTRUCTURE & ADMINISTRATIVE MONITORING DASHBOARD</h1>
@@ -67,18 +124,19 @@
           <i class="fa-solid fa-rotate"></i> <span>Refresh Data</span>
         </button>
 
-        <!-- Admin Mode Buttons -->
-        <button class="btn btn-warning btn-sm" id="btn-admin-login" onclick="window.RTO_APP.openAdminLoginModal()" title="Administrative Mode Login">
-          <i class="fa-solid fa-shield-halved"></i> <span>Admin Login</span>
-        </button>
-
-        <div class="admin-session-pill hidden" id="admin-user-pill">
-          <div class="admin-user-info">
-            <span class="admin-badge"><i class="fa-solid fa-user-shield"></i> <span id="admin-user-role">ADMIN</span></span>
-            <span class="admin-user-name" id="admin-user-name">Administrator</span>
+        <!-- Authenticated User Badge, Role Pill & Sign Out -->
+        <div class="portal-session-pill" id="portal-user-pill">
+          <div class="portal-user-info">
+            <div class="portal-role-row">
+              <span class="portal-role-badge role-viewer" id="portal-user-role-badge">
+                <i class="fa-solid fa-eye"></i> Office Viewer
+              </span>
+              <span class="portal-office-scope hidden" id="portal-user-office-badge"></span>
+            </div>
+            <span class="portal-user-email" id="portal-user-email">user@kerala.gov.in</span>
           </div>
-          <button class="btn-logout" onclick="window.RTO_APP.logoutAdmin()" title="Logout of Admin Mode">
-            <i class="fa-solid fa-arrow-right-from-bracket"></i>
+          <button type="button" class="btn-portal-signout" id="btn-portal-signout" onclick="window.RTO_APP.signOutPortal()" title="Sign Out of MVD Portal">
+            <i class="fa-solid fa-arrow-right-from-bracket"></i> <span>Sign Out</span>
           </button>
         </div>
       </div>
@@ -100,17 +158,29 @@
           <i class="fa-solid fa-chart-pie"></i>
           <span>Executive Dashboard</span>
         </a>
-        <a href="#survey" class="sidebar-nav-item" data-view="survey">
+        <a href="#directory" class="sidebar-nav-item" data-view="directory">
+          <i class="fa-solid fa-building-flag"></i>
+          <span>Office Directory</span>
+        </a>
+        <a href="#profile" class="sidebar-nav-item" data-view="profile">
+          <i class="fa-solid fa-id-badge"></i>
+          <span>Office Profile</span>
+        </a>
+        <a href="#reports" class="sidebar-nav-item" data-view="reports">
+          <i class="fa-solid fa-file-arrow-down"></i>
+          <span>Reports &amp; Export</span>
+        </a>
+
+        <!-- Admin Only Navigation Section -->
+        <div class="sidebar-section-divider admin-only-control hidden">ADMINISTRATION</div>
+        <a href="#survey" class="sidebar-nav-item admin-only-control hidden" data-view="survey">
           <i class="fa-solid fa-file-pen"></i>
           <span>Office Survey Entry</span>
         </a>
-
-        <!-- Admin Studio Navigation Divider & Protected Link -->
-        <div class="sidebar-section-divider">ADMINISTRATION &amp; OPERATIONS</div>
-        <a href="#admin" class="sidebar-nav-item sidebar-admin-item" data-view="admin" id="nav-item-admin">
+        <a href="#admin" class="sidebar-nav-item sidebar-admin-item admin-only-control hidden" data-view="admin" id="nav-item-admin">
           <i class="fa-solid fa-shield-halved"></i>
           <span>Admin Studio</span>
-          <span class="badge badge-warning" id="admin-lock-badge"><i class="fa-solid fa-lock"></i></span>
+          <span class="badge badge-warning" id="admin-lock-badge"><i class="fa-solid fa-unlock"></i></span>
         </a>
       </nav>
 
@@ -222,6 +292,24 @@
       <!-- VIEW 1: EXECUTIVE COMMAND DASHBOARD                      -->
       <!-- ======================================================== -->
       <section id="view-dashboard" class="app-view">
+        <div class="view-header-row mb-3">
+          <div>
+            <h2 class="view-title"><i class="fa-solid fa-gauge-high text-primary"></i> State Command Dashboard</h2>
+            <p class="view-subtitle">Real-time operational metrics, staffing availability, and financial overview across Kerala MVD offices.</p>
+          </div>
+          <div class="view-header-actions">
+            <button type="button" class="btn btn-outline btn-sm hidden" id="btn-my-office-profile" onclick="window.RTO_APP.openAssignedOfficeProfile()">
+              <i class="fa-solid fa-building-user text-primary"></i> <span>My Office Profile</span>
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="window.RTO_APP.navigateTo('reports')">
+              <i class="fa-solid fa-file-arrow-down text-success"></i> <span>Reports</span>
+            </button>
+            <button type="button" class="btn btn-warning btn-sm admin-only-control hidden" id="btn-dashboard-survey" onclick="window.RTO_APP.navigateTo('survey')">
+              <i class="fa-solid fa-file-pen"></i> <span>Submit Office Survey</span>
+            </button>
+          </div>
+        </div>
+
         
         <!-- State KPI Cards -->
         <div class="kpi-grid">
@@ -235,7 +323,7 @@
             <div class="kpi-arrow"><i class="fa-solid fa-arrow-right"></i></div>
           </div>
 
-          <div class="kpi-card kpi-card-blue" onclick="window.RTO_APP.navigateTo('admin')">
+          <div class="kpi-card kpi-card-blue" onclick="window.RTO_APP.navigateTo('directory')">
             <div class="kpi-icon bg-blue-subtle text-primary"><i class="fa-solid fa-building"></i></div>
             <div class="kpi-content">
               <span class="kpi-label">TOTAL RTO OFFICES</span>
@@ -245,7 +333,7 @@
             <div class="kpi-arrow"><i class="fa-solid fa-arrow-right"></i></div>
           </div>
 
-          <div class="kpi-card kpi-card-slate" onclick="window.RTO_APP.navigateTo('admin')">
+          <div class="kpi-card kpi-card-slate" onclick="window.RTO_APP.navigateTo('directory')">
             <div class="kpi-icon bg-slate-subtle text-slate"><i class="fa-solid fa-ruler-combined"></i></div>
             <div class="kpi-content">
               <span class="kpi-label">TOTAL OFFICE AREA</span>
@@ -389,11 +477,347 @@
       <!-- ======================================================== -->
       
       
+      <!-- ======================================================== -->
+      <!-- VIEW 3: OFFICE DIRECTORY / DATA TABLE                    -->
+      <!-- ======================================================== -->
+      <section id="view-directory" class="app-view hidden">
+        <div class="section-header">
+          <div>
+            <h2>Regional Transport Office Directory</h2>
+            <p>Comprehensive interactive database with column grouping, multi-field sorting, and quick navigation.</p>
+          </div>
+          <div class="header-tools">
+            <button class="btn btn-outline btn-sm" onclick="window.RTO_APP.exportCurrentView('excel')">
+              <i class="fa-solid fa-file-excel text-success"></i> Export Excel
+            </button>
+            <button class="btn btn-outline btn-sm" onclick="window.RTO_APP.exportCurrentView('csv')">
+              <i class="fa-solid fa-file-csv text-primary"></i> Export CSV
+            </button>
+          </div>
+        </div>
+
+        <!-- Category Group Tabs -->
+        <div class="table-group-tabs-container" id="table-column-group-tabs"></div>
+
+        <div class="table-card mt-3">
+          <div class="table-responsive">
+            <table class="data-table" id="directory-data-table">
+              <thead id="directory-table-thead"></thead>
+              <tbody id="directory-table-tbody"></tbody>
+            </table>
+          </div>
+          <div class="table-pagination-footer" id="directory-pagination"></div>
+        </div>
+      </section>
+
+      <!-- ======================================================== -->
+      <!-- VIEW 4: DETAILED OFFICE PROFILE                          -->
+      <!-- ======================================================== -->
+      <section id="view-profile" class="app-view hidden">
+        <div class="profile-header-banner">
+          <div class="profile-banner-left">
+            <div class="profile-badge-row">
+              <span class="badge badge-primary" id="prof-district">Thiruvananthapuram</span>
+              <span class="badge badge-subtle" id="prof-building-type">Government</span>
+              <span class="badge badge-subtle" id="prof-functioning-year">Est. 1994</span>
+            </div>
+            <h1 class="profile-office-title" id="prof-office-name">RTO Thiruvananthapuram</h1>
+            <div class="profile-coords-row">
+              <i class="fa-solid fa-location-dot text-primary"></i>
+              <span id="prof-coords">8.4912, 76.9538</span>
+              <span class="bullet">•</span>
+              <span>Total Area: <strong id="prof-area">14,500 Sq Ft</strong></span>
+              <span class="bullet">•</span>
+              <span>Landline/PRO: <strong id="prof-landline">0471-2331122</strong></span>
+            </div>
+          </div>
+          <div class="profile-banner-right">
+            <div class="profile-health-block admin-only-health hidden">
+              <div id="prof-health-score-badge" class="status-pill status-healthy cursor-pointer" title="Click to view full transparent factor breakdown">
+                Health Score: 85/100 (Good)
+              </div>
+            </div>
+            <div class="profile-action-buttons">
+              <button class="btn btn-warning btn-sm hidden" id="prof-edit-btn" onclick="window.RTO_APP.openEditOfficeModal()" title="Edit this office record and save changes live in Supabase">
+                <i class="fa-solid fa-pen-to-square"></i> Edit Office
+              </button>
+              <button class="btn btn-danger btn-sm hidden" id="prof-delete-btn" onclick="window.RTO_APP.handleDeleteOffice(window.RTO_APP.selectedOffice ? window.RTO_APP.selectedOffice.id : null)" title="Delete this office record from Supabase">
+                <i class="fa-solid fa-trash-can"></i> Delete Office
+              </button>
+              <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" id="prof-maps-btn">
+                <i class="fa-solid fa-diamond-turn-right"></i> Open in Google Maps
+              </a>
+              <button class="btn btn-outline btn-sm" onclick="window.RTO_APP.printProfileDossier()">
+                <i class="fa-solid fa-print"></i> Print Profile Dossier
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Profile Grid Sections -->
+        <div class="profile-details-grid mt-4">
+          
+          <!-- Officers Contact Card -->
+          <div class="dossier-card">
+            <div class="dossier-card-header">
+              <i class="fa-solid fa-user-tie text-primary"></i>
+              <h3>Key Leadership & Officers</h3>
+            </div>
+            <div class="officer-entry-list">
+              <div class="officer-entry">
+                <div class="officer-role">Regional Transport Officer (RTO) / Incharge</div>
+                <div class="officer-name" id="prof-rto-name">Sri. Rajeev Kumar K</div>
+                <div class="officer-contact" id="prof-rto-mobile"><a href="tel:9447012345">9447012345</a></div>
+              </div>
+              <div class="officer-entry">
+                <div class="officer-role">Joint Regional Transport Officer (JRTO) / Incharge</div>
+                <div class="officer-name" id="prof-jrto-name">Smt. Shailaja P V</div>
+                <div class="officer-contact" id="prof-jrto-mobile"><a href="tel:9447012346">9447012346</a></div>
+              </div>
+              <div class="officer-entry">
+                <div class="officer-role">Deputy Transport Commissioner (DTC) / Incharge</div>
+                <div class="officer-name" id="prof-dtc-name">Sri. K. Manoj Kumar (South Zone)</div>
+                <div class="officer-contact" id="prof-dtc-mobile"><a href="tel:9447098701">9447098701</a></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Test Grounds Infrastructure Card -->
+          <div class="dossier-card">
+            <div class="dossier-card-header">
+              <i class="fa-solid fa-road text-primary"></i>
+              <h3>DL & CF Testing Facilities</h3>
+            </div>
+            <div class="info-kv-list">
+              <div class="info-kv-row">
+                <span class="kv-key">Own Dedicated Ground</span>
+                <span class="kv-val font-bold" id="prof-has-ground">Yes</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">DL Test Grounds Count</span>
+                <span class="kv-val" id="prof-dl-count">2 Locations</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">CF Test Grounds Count</span>
+                <span class="kv-val" id="prof-cf-count">1 Location</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">DL Testing Schedule</span>
+                <span class="kv-val" id="prof-dl-days">Monday to Friday</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">CF Testing Schedule</span>
+                <span class="kv-val" id="prof-cf-days">Tuesday, Thursday, Saturday</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">Alternate / Roadside CF Remarks</span>
+                <span class="kv-val text-sm" id="prof-cf-remarks">Dedicated test track at Muttathara</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Vehicle Fleet Card -->
+          <div class="dossier-card">
+            <div class="dossier-card-header">
+              <i class="fa-solid fa-car text-primary"></i>
+              <h3>Department Vehicle Fleet</h3>
+            </div>
+            <div class="info-kv-list">
+              <div class="info-kv-row">
+                <span class="kv-key">Total Vehicles</span>
+                <span class="kv-val font-bold" id="prof-veh-total">6</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">Diesel Vehicles</span>
+                <span class="kv-val" id="prof-veh-diesel">3</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">Petrol Vehicles</span>
+                <span class="kv-val" id="prof-veh-petrol">1</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">Electric Vehicles (EV)</span>
+                <span class="kv-val text-success font-bold" id="prof-veh-electric">2</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">Vehicles Over 10 Years Old</span>
+                <span class="kv-val text-danger font-bold" id="prof-veh-old">2 (33%)</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Financial Dues Summary Card -->
+          <div class="dossier-card">
+            <div class="dossier-card-header">
+              <i class="fa-solid fa-indian-rupee-sign text-danger"></i>
+              <h3>Pending Financial Liabilities</h3>
+            </div>
+            <div class="info-kv-list">
+              <div class="info-kv-row">
+                <span class="kv-key">Building Rent Dues</span>
+                <span class="kv-val text-danger font-bold" id="prof-rent-dues">₹0</span>
+              </div>
+              <div class="info-kv-row text-xs text-muted">
+                <span>Rent Due From: <span id="prof-rent-from">Nil</span> | Sub: <span id="prof-rent-sub">Nil</span></span>
+              </div>
+              <div class="info-kv-row text-xs text-muted">
+                <span id="prof-rent-remarks">Nil</span>
+              </div>
+
+              <div class="info-kv-row mt-2">
+                <span class="kv-key">Repair & Maintenance Dues</span>
+                <span class="kv-val text-warning font-bold" id="prof-repair-dues">₹45,000</span>
+              </div>
+              <div class="info-kv-row text-xs text-muted">
+                <span>Due From: <span id="prof-repair-from">15/07/2026</span> | Sub: <span id="prof-repair-sub">01/09/2026</span></span>
+              </div>
+              <div class="info-kv-row text-xs text-muted">
+                <span id="prof-repair-remarks">AC servicing pending</span>
+              </div>
+
+              <div class="info-kv-row mt-2">
+                <span class="kv-key">Fuel Bills Dues</span>
+                <span class="kv-val text-primary font-bold" id="prof-fuel-dues">₹62,000</span>
+              </div>
+              <div class="info-kv-row text-xs text-muted">
+                <span>Due From: <span id="prof-fuel-from">01/08/2026</span> | Sub: <span id="prof-fuel-sub">05/09/2026</span></span>
+              </div>
+              <div class="info-kv-row text-xs text-muted">
+                <span id="prof-fuel-remarks">IOCL fuel bills pending</span>
+              </div>
+
+              <div class="info-kv-row mt-2">
+                <span class="kv-key">Other Pending Expenses</span>
+                <span class="kv-val text-sm" id="prof-other-expenses">₹30,500</span>
+              </div>
+
+              <div class="info-kv-row mt-2 font-bold text-base" style="border-top: 1px solid #cbd5e1; padding-top: 8px;">
+                <span>Total Pending Dues</span>
+                <span class="text-danger" id="prof-total-dues">₹1,37,500</span>
+              </div>
+            </div>
+          <!-- IT & Computing Infrastructure Card -->
+          <div class="dossier-card" id="prof-it-card">
+            <div class="dossier-card-header">
+              <i class="fa-solid fa-server text-primary"></i>
+              <h3>IT & Digital Infrastructure</h3>
+              <span class="badge badge-blue ml-auto" id="prof-it-status-badge">IT Survey Active</span>
+            </div>
+            <div class="info-kv-list" id="prof-it-content">
+              <div class="info-kv-row">
+                <span class="kv-key">Workstation PCs (CPUs)</span>
+                <span class="kv-val font-bold" id="prof-it-cpu">0 Working</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">Monitors / Displays</span>
+                <span class="kv-val font-bold" id="prof-it-monitors">0 Working</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">Laptops & Inspection Units</span>
+                <span class="kv-val" id="prof-it-laptops">0 Units</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">Power & UPS Backup</span>
+                <span class="kv-val" id="prof-it-ups">0 Units</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">Network Connectivity</span>
+                <span class="kv-val font-bold text-primary" id="prof-it-network">KSWAN</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="kv-key">Hardware Age Breakdown</span>
+                <span class="kv-val text-xs text-muted" id="prof-it-age">N/A</span>
+              </div>
+              <div class="info-kv-row text-xs text-muted" id="prof-it-officer-row" style="border-top: 1px dashed #cbd5e1; padding-top: 6px;">
+                <span>IT Nodal Officer: <span class="font-semibold text-navy" id="prof-it-officer">Name</span> (<span id="prof-it-mobile">Phone</span>)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Manpower Roles Detailed Table for this Office -->
+        <div class="table-card mt-4">
+          <div class="table-card-header">
+            <h4>Cadre-Wise Sanctioned vs Available Manpower Strength</h4>
+            <span class="text-xs text-muted">Statutory sanctioned strength as per administrative sanction</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Cadre / Designation</th>
+                  <th>Sanctioned Strength</th>
+                  <th>Available Strength</th>
+                  <th>Vacancy</th>
+                  <th>Compliance Status</th>
+                </tr>
+              </thead>
+              <tbody id="prof-manpower-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ======================================================== -->
+      <!-- VIEW 12: REPORTS & EXPORT                                -->
+      <!-- ======================================================== -->
+      <section id="view-reports" class="app-view hidden">
+        <div class="section-header">
+          <div>
+            <h2>Executive Reports & Dossier Export Center</h2>
+            <p>Generate certified administrative summaries respecting currently active filters.</p>
+          </div>
+        </div>
+
+        <div class="reports-action-grid">
+          <div class="report-box" onclick="window.RTO_APP.exportCurrentView('excel')">
+            <div class="report-icon text-success"><i class="fa-solid fa-file-excel"></i></div>
+            <h4>Complete Excel Register (.xlsx)</h4>
+            <p>Exports all active filtered office records with cadres, vehicles, and liabilities into an Excel workbook.</p>
+            <button class="btn btn-sm btn-primary">Download Excel</button>
+          </div>
+
+          <div class="report-box" onclick="window.RTO_APP.exportCurrentView('csv')">
+            <div class="report-icon text-primary"><i class="fa-solid fa-file-csv"></i></div>
+            <h4>Standard CSV Export</h4>
+            <p>Delimited flat data file ready for ingestion into statistical packages, R, Python or MIS servers.</p>
+            <button class="btn btn-sm btn-outline">Download CSV</button>
+          </div>
+
+          <div class="report-box" onclick="window.RTO_APP.exportCurrentView('pdf')">
+            <div class="report-icon text-danger"><i class="fa-solid fa-file-pdf"></i></div>
+            <h4>Official PDF Dossier</h4>
+            <p>Executive printable summary with government emblem header, timestamps, and active filter criteria.</p>
+            <button class="btn btn-sm btn-outline">Generate PDF</button>
+          </div>
+        </div>
+
+        <div class="table-card mt-4">
+          <div class="table-card-header">
+            <h4>Export Scope & Active Filter Parameters</h4>
+          </div>
+          <div class="info-kv-list" style="padding: 16px;">
+            <div class="info-kv-row">
+              <span class="kv-key">Active Office Scope:</span>
+              <span class="kv-val font-bold text-primary" id="report-filtered-count">Loading...</span>
+            </div>
+            <div class="info-kv-row">
+              <span class="kv-key">Report Generation Timestamp:</span>
+              <span class="kv-val" id="report-timestamp">Current Session</span>
+            </div>
+            <div class="info-kv-row">
+              <span class="kv-key">Authority:</span>
+              <span class="kv-val">Transport Commissionerate / Regional Transport Directorate</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ================================================================= -->
       <!-- VIEW: PUBLIC OFFICE DATA ENTRY & SURVEY SUBMISSION FORM          -->
       <!-- Based on all 69 Non-Metadata Supabase Columns                     -->
       <!-- ================================================================= -->
-      <section id="view-survey" class="app-view hidden">
+      <section id="view-survey" class="app-view admin-only-control hidden">
         <div class="survey-portal-container">
           
           <!-- Survey Portal Header -->
@@ -1187,286 +1611,9 @@
         <div class="districts-grid" id="districts-grid-container"></div>
       </section>
 
-      <!-- ======================================================== -->
-      <!-- VIEW 3: OFFICE DIRECTORY / DATA TABLE                    -->
-      <!-- ======================================================== -->
-      <section id="view-directory" class="admin-tab-panel hidden">
-        <div class="section-header">
-          <div>
-            <h2>Regional Transport Office Directory</h2>
-            <p>Comprehensive interactive database with column grouping, multi-field sorting, and quick navigation.</p>
-          </div>
-          <div class="header-tools">
-            <button class="btn btn-outline btn-sm" onclick="window.RTO_APP.exportCurrentView('excel')">
-              <i class="fa-solid fa-file-excel text-success"></i> Export Excel
-            </button>
-            <button class="btn btn-outline btn-sm" onclick="window.RTO_APP.exportCurrentView('csv')">
-              <i class="fa-solid fa-file-csv text-primary"></i> Export CSV
-            </button>
-          </div>
-        </div>
+      
 
-        <!-- Category Group Tabs -->
-        <div class="table-group-tabs-container" id="table-column-group-tabs"></div>
-
-        <div class="table-card mt-3">
-          <div class="table-responsive">
-            <table class="data-table" id="directory-data-table">
-              <thead id="directory-table-thead"></thead>
-              <tbody id="directory-table-tbody"></tbody>
-            </table>
-          </div>
-          <div class="table-pagination-footer" id="directory-pagination"></div>
-        </div>
-      </section>
-
-      <!-- ======================================================== -->
-      <!-- VIEW 4: DETAILED OFFICE PROFILE                          -->
-      <!-- ======================================================== -->
-      <section id="view-profile" class="admin-tab-panel hidden">
-        <div class="profile-header-banner">
-          <div class="profile-banner-left">
-            <div class="profile-badge-row">
-              <span class="badge badge-primary" id="prof-district">Thiruvananthapuram</span>
-              <span class="badge badge-subtle" id="prof-building-type">Government</span>
-              <span class="badge badge-subtle" id="prof-functioning-year">Est. 1994</span>
-            </div>
-            <h1 class="profile-office-title" id="prof-office-name">RTO Thiruvananthapuram</h1>
-            <div class="profile-coords-row">
-              <i class="fa-solid fa-location-dot text-primary"></i>
-              <span id="prof-coords">8.4912, 76.9538</span>
-              <span class="bullet">•</span>
-              <span>Total Area: <strong id="prof-area">14,500 Sq Ft</strong></span>
-              <span class="bullet">•</span>
-              <span>Landline/PRO: <strong id="prof-landline">0471-2331122</strong></span>
-            </div>
-          </div>
-          <div class="profile-banner-right">
-            <div class="profile-health-block admin-only-health hidden">
-              <div id="prof-health-score-badge" class="status-pill status-healthy cursor-pointer" title="Click to view full transparent factor breakdown">
-                Health Score: 85/100 (Good)
-              </div>
-            </div>
-            <div class="profile-action-buttons">
-              <button class="btn btn-warning btn-sm hidden" id="prof-edit-btn" onclick="window.RTO_APP.openEditOfficeModal()" title="Edit this office record and save changes live in Supabase">
-                <i class="fa-solid fa-pen-to-square"></i> Edit Office
-              </button>
-              <button class="btn btn-danger btn-sm hidden" id="prof-delete-btn" onclick="window.RTO_APP.handleDeleteOffice(window.RTO_APP.selectedOffice ? window.RTO_APP.selectedOffice.id : null)" title="Delete this office record from Supabase">
-                <i class="fa-solid fa-trash-can"></i> Delete Office
-              </button>
-              <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" id="prof-maps-btn">
-                <i class="fa-solid fa-diamond-turn-right"></i> Open in Google Maps
-              </a>
-              <button class="btn btn-outline btn-sm" onclick="window.RTO_APP.printProfileDossier()">
-                <i class="fa-solid fa-print"></i> Print Profile Dossier
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Profile Grid Sections -->
-        <div class="profile-details-grid mt-4">
-          
-          <!-- Officers Contact Card -->
-          <div class="dossier-card">
-            <div class="dossier-card-header">
-              <i class="fa-solid fa-user-tie text-primary"></i>
-              <h3>Key Leadership & Officers</h3>
-            </div>
-            <div class="officer-entry-list">
-              <div class="officer-entry">
-                <div class="officer-role">Regional Transport Officer (RTO) / Incharge</div>
-                <div class="officer-name" id="prof-rto-name">Sri. Rajeev Kumar K</div>
-                <div class="officer-contact" id="prof-rto-mobile"><a href="tel:9447012345">9447012345</a></div>
-              </div>
-              <div class="officer-entry">
-                <div class="officer-role">Joint Regional Transport Officer (JRTO) / Incharge</div>
-                <div class="officer-name" id="prof-jrto-name">Smt. Shailaja P V</div>
-                <div class="officer-contact" id="prof-jrto-mobile"><a href="tel:9447012346">9447012346</a></div>
-              </div>
-              <div class="officer-entry">
-                <div class="officer-role">Deputy Transport Commissioner (DTC) / Incharge</div>
-                <div class="officer-name" id="prof-dtc-name">Sri. K. Manoj Kumar (South Zone)</div>
-                <div class="officer-contact" id="prof-dtc-mobile"><a href="tel:9447098701">9447098701</a></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Test Grounds Infrastructure Card -->
-          <div class="dossier-card">
-            <div class="dossier-card-header">
-              <i class="fa-solid fa-road text-primary"></i>
-              <h3>DL & CF Testing Facilities</h3>
-            </div>
-            <div class="info-kv-list">
-              <div class="info-kv-row">
-                <span class="kv-key">Own Dedicated Ground</span>
-                <span class="kv-val font-bold" id="prof-has-ground">Yes</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">DL Test Grounds Count</span>
-                <span class="kv-val" id="prof-dl-count">2 Locations</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">CF Test Grounds Count</span>
-                <span class="kv-val" id="prof-cf-count">1 Location</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">DL Testing Schedule</span>
-                <span class="kv-val" id="prof-dl-days">Monday to Friday</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">CF Testing Schedule</span>
-                <span class="kv-val" id="prof-cf-days">Tuesday, Thursday, Saturday</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">Alternate / Roadside CF Remarks</span>
-                <span class="kv-val text-sm" id="prof-cf-remarks">Dedicated test track at Muttathara</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Vehicle Fleet Card -->
-          <div class="dossier-card">
-            <div class="dossier-card-header">
-              <i class="fa-solid fa-car text-primary"></i>
-              <h3>Department Vehicle Fleet</h3>
-            </div>
-            <div class="info-kv-list">
-              <div class="info-kv-row">
-                <span class="kv-key">Total Vehicles</span>
-                <span class="kv-val font-bold" id="prof-veh-total">6</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">Diesel Vehicles</span>
-                <span class="kv-val" id="prof-veh-diesel">3</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">Petrol Vehicles</span>
-                <span class="kv-val" id="prof-veh-petrol">1</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">Electric Vehicles (EV)</span>
-                <span class="kv-val text-success font-bold" id="prof-veh-electric">2</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">Vehicles Over 10 Years Old</span>
-                <span class="kv-val text-danger font-bold" id="prof-veh-old">2 (33%)</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Financial Dues Summary Card -->
-          <div class="dossier-card">
-            <div class="dossier-card-header">
-              <i class="fa-solid fa-indian-rupee-sign text-danger"></i>
-              <h3>Pending Financial Liabilities</h3>
-            </div>
-            <div class="info-kv-list">
-              <div class="info-kv-row">
-                <span class="kv-key">Building Rent Dues</span>
-                <span class="kv-val text-danger font-bold" id="prof-rent-dues">₹0</span>
-              </div>
-              <div class="info-kv-row text-xs text-muted">
-                <span>Rent Due From: <span id="prof-rent-from">Nil</span> | Sub: <span id="prof-rent-sub">Nil</span></span>
-              </div>
-              <div class="info-kv-row text-xs text-muted">
-                <span id="prof-rent-remarks">Nil</span>
-              </div>
-
-              <div class="info-kv-row mt-2">
-                <span class="kv-key">Repair & Maintenance Dues</span>
-                <span class="kv-val text-warning font-bold" id="prof-repair-dues">₹45,000</span>
-              </div>
-              <div class="info-kv-row text-xs text-muted">
-                <span>Due From: <span id="prof-repair-from">15/07/2026</span> | Sub: <span id="prof-repair-sub">01/09/2026</span></span>
-              </div>
-              <div class="info-kv-row text-xs text-muted">
-                <span id="prof-repair-remarks">AC servicing pending</span>
-              </div>
-
-              <div class="info-kv-row mt-2">
-                <span class="kv-key">Fuel Bills Dues</span>
-                <span class="kv-val text-primary font-bold" id="prof-fuel-dues">₹62,000</span>
-              </div>
-              <div class="info-kv-row text-xs text-muted">
-                <span>Due From: <span id="prof-fuel-from">01/08/2026</span> | Sub: <span id="prof-fuel-sub">05/09/2026</span></span>
-              </div>
-              <div class="info-kv-row text-xs text-muted">
-                <span id="prof-fuel-remarks">IOCL fuel bills pending</span>
-              </div>
-
-              <div class="info-kv-row mt-2">
-                <span class="kv-key">Other Pending Expenses</span>
-                <span class="kv-val text-sm" id="prof-other-expenses">₹30,500</span>
-              </div>
-
-              <div class="info-kv-row mt-2 font-bold text-base" style="border-top: 1px solid #cbd5e1; padding-top: 8px;">
-                <span>Total Pending Dues</span>
-                <span class="text-danger" id="prof-total-dues">₹1,37,500</span>
-              </div>
-            </div>
-          <!-- IT & Computing Infrastructure Card -->
-          <div class="dossier-card" id="prof-it-card">
-            <div class="dossier-card-header">
-              <i class="fa-solid fa-server text-primary"></i>
-              <h3>IT & Digital Infrastructure</h3>
-              <span class="badge badge-blue ml-auto" id="prof-it-status-badge">IT Survey Active</span>
-            </div>
-            <div class="info-kv-list" id="prof-it-content">
-              <div class="info-kv-row">
-                <span class="kv-key">Workstation PCs (CPUs)</span>
-                <span class="kv-val font-bold" id="prof-it-cpu">0 Working</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">Monitors / Displays</span>
-                <span class="kv-val font-bold" id="prof-it-monitors">0 Working</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">Laptops & Inspection Units</span>
-                <span class="kv-val" id="prof-it-laptops">0 Units</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">Power & UPS Backup</span>
-                <span class="kv-val" id="prof-it-ups">0 Units</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">Network Connectivity</span>
-                <span class="kv-val font-bold text-primary" id="prof-it-network">KSWAN</span>
-              </div>
-              <div class="info-kv-row">
-                <span class="kv-key">Hardware Age Breakdown</span>
-                <span class="kv-val text-xs text-muted" id="prof-it-age">N/A</span>
-              </div>
-              <div class="info-kv-row text-xs text-muted" id="prof-it-officer-row" style="border-top: 1px dashed #cbd5e1; padding-top: 6px;">
-                <span>IT Nodal Officer: <span class="font-semibold text-navy" id="prof-it-officer">Name</span> (<span id="prof-it-mobile">Phone</span>)</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Manpower Roles Detailed Table for this Office -->
-        <div class="table-card mt-4">
-          <div class="table-card-header">
-            <h4>Cadre-Wise Sanctioned vs Available Manpower Strength</h4>
-            <span class="text-xs text-muted">Statutory sanctioned strength as per administrative sanction</span>
-          </div>
-          <div class="table-responsive">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Cadre / Designation</th>
-                  <th>Sanctioned Strength</th>
-                  <th>Available Strength</th>
-                  <th>Vacancy</th>
-                  <th>Compliance Status</th>
-                </tr>
-              </thead>
-              <tbody id="prof-manpower-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
+      
 
       <!-- ======================================================== -->
       <!-- VIEW 5: MANPOWER ANALYSIS                                -->
@@ -2023,60 +2170,7 @@
         <div id="comparison-container" class="mt-4"></div>
       </section>
 
-      <!-- ======================================================== -->
-      <!-- VIEW 12: REPORTS & EXPORT                                -->
-      <!-- ======================================================== -->
-      <section id="view-reports" class="admin-tab-panel hidden">
-        <div class="section-header">
-          <div>
-            <h2>Executive Reports & Dossier Export Center</h2>
-            <p>Generate certified administrative summaries respecting currently active filters.</p>
-          </div>
-        </div>
-
-        <div class="reports-action-grid">
-          <div class="report-box" onclick="window.RTO_APP.exportCurrentView('excel')">
-            <div class="report-icon text-success"><i class="fa-solid fa-file-excel"></i></div>
-            <h4>Complete Excel Register (.xlsx)</h4>
-            <p>Exports all active filtered office records with cadres, vehicles, and liabilities into an Excel workbook.</p>
-            <button class="btn btn-sm btn-primary">Download Excel</button>
-          </div>
-
-          <div class="report-box" onclick="window.RTO_APP.exportCurrentView('csv')">
-            <div class="report-icon text-primary"><i class="fa-solid fa-file-csv"></i></div>
-            <h4>Standard CSV Export</h4>
-            <p>Delimited flat data file ready for ingestion into statistical packages, R, Python or MIS servers.</p>
-            <button class="btn btn-sm btn-outline">Download CSV</button>
-          </div>
-
-          <div class="report-box" onclick="window.RTO_APP.exportCurrentView('pdf')">
-            <div class="report-icon text-danger"><i class="fa-solid fa-file-pdf"></i></div>
-            <h4>Official PDF Dossier</h4>
-            <p>Executive printable summary with government emblem header, timestamps, and active filter criteria.</p>
-            <button class="btn btn-sm btn-outline">Generate PDF</button>
-          </div>
-        </div>
-
-        <div class="table-card mt-4">
-          <div class="table-card-header">
-            <h4>Export Scope & Active Filter Parameters</h4>
-          </div>
-          <div class="info-kv-list" style="padding: 16px;">
-            <div class="info-kv-row">
-              <span class="kv-key">Active Office Scope:</span>
-              <span class="kv-val font-bold text-primary" id="report-filtered-count">Loading...</span>
-            </div>
-            <div class="info-kv-row">
-              <span class="kv-key">Report Generation Timestamp:</span>
-              <span class="kv-val" id="report-timestamp">Current Session</span>
-            </div>
-            <div class="info-kv-row">
-              <span class="kv-key">Authority:</span>
-              <span class="kv-val">Transport Commissionerate / Regional Transport Directorate</span>
-            </div>
-          </div>
-        </div>
-      </section>
+      
 
       <!-- ======================================================== -->
       <!-- VIEW 12: Admin Studio (Dynamic CMS for Modules, Menus & Fields) -->
@@ -2725,10 +2819,13 @@
         <button class="btn btn-primary" onclick="window.RTO_APP.refreshData()">
           <i class="fa-solid fa-rotate"></i> Retry Connection
         </button>
-        <button class="btn btn-subtle" onclick="window.RTO_APP.useBuiltinSample()">
-          Use Offline Cached Dataset
+        <button class="btn btn-subtle" onclick="window.RTO_APP.signOutPortal()">
+          Return to Sign In
         </button>
       </div>
+    </div>
+  </div>
+
   <!-- Sidebar Backdrop for Mobile Off-Canvas Drawer -->
   <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="document.body.classList.remove('sidebar-open'); document.body.classList.remove('sidebar-collapsed');"></div>
 
@@ -2738,23 +2835,20 @@
       <i class="fa-solid fa-chart-pie"></i>
       <span>Overview</span>
     </button>
-    <button class="mobile-nav-btn hidden" data-view="directory" onclick="window.RTO_APP.navigateTo('directory')" title="Office Directory" style="display: none !important;">
+    <button class="mobile-nav-btn" data-view="directory" onclick="window.RTO_APP.navigateTo('directory')" title="Office Directory">
       <i class="fa-solid fa-building-flag"></i>
-      <span>Directory</span>
+      <span>Offices</span>
     </button>
-    <button class="mobile-nav-btn" data-view="map" onclick="window.RTO_APP.navigateTo('map')" title="GIS Test Grounds Map">
-      <i class="fa-solid fa-earth-asia"></i>
-      <span>Map</span>
+    <button class="mobile-nav-btn" data-view="reports" onclick="window.RTO_APP.navigateTo('reports')" title="Reports & Exports">
+      <i class="fa-solid fa-file-arrow-down"></i>
+      <span>Reports</span>
     </button>
-    <button class="mobile-nav-btn" data-view="finances" onclick="window.RTO_APP.navigateTo('finances')" title="Financial Dues">
-      <i class="fa-solid fa-file-invoice-dollar"></i>
-      <span>Dues</span>
-    </button>
-    <button class="mobile-nav-btn" id="mobile-menu-toggle-btn" onclick="document.body.classList.toggle('sidebar-open'); document.body.classList.toggle('sidebar-collapsed');" title="All Modules">
+    <button class="mobile-nav-btn" id="mobile-menu-toggle-btn" onclick="document.body.classList.toggle('sidebar-open'); document.body.classList.toggle('sidebar-collapsed');" title="Menu">
       <i class="fa-solid fa-bars"></i>
       <span>Menu</span>
     </button>
   </nav>
+  </div><!-- /#authenticated-portal-wrapper -->
 
   <!-- Third-party CDN Scripts -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -2765,7 +2859,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 
   <!-- Application Modules (Root Bundle) -->
-  <script src="bundle.js"></script>
+  <script src="/bundle.js"></script>
 
 </body>
 </html>

@@ -1684,13 +1684,25 @@ class SupabaseService {
 
     try {
       this.client = supabase.createClient(this.config.url, this.config.anonKey, {
-        auth: { persistSession: false }
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true
+        }
       });
       console.log('Supabase client initialized successfully.');
-      this.setupRealtimeSubscription();
     } catch (err) {
       console.error('Failed to initialize Supabase client:', err);
       this.status = 'error';
+    }
+  }
+
+  teardownRealtimeSubscription() {
+    if (this.client && this.channel) {
+      try {
+        this.client.removeChannel(this.channel);
+      } catch (e) {}
+      this.channel = null;
     }
   }
 
@@ -1991,6 +2003,7 @@ class SupabaseService {
       });
 
       this.currentData = transformedRecords;
+      this.data = { offices: transformedRecords };
       this.status = 'connected';
       this.setLastUpdated();
 
@@ -2229,59 +2242,142 @@ class SupabaseService {
   }
 
   /* =========================================================================
-     ADMIN & CMS SCHEMA MANAGEMENT (MODULES -> MENUS -> FIELDS)
+     SUPABASE AUTH & AUTHORIZED_USERS ALLOWLIST VERIFICATION
      ========================================================================= */
 
-  /**
-   * Verify Admin Credentials
-   */
-  async verifyAdminLogin(email, password) {
-    if (!this.client) this.initClient();
-    
-    const trimmedEmail = (email || '').trim().toLowerCase();
-    const trimmedPass = (password || '').trim();
+  getOAuthRedirectUrl() {
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return window.location.origin;
+    }
+    return 'https://mvdoffice.vercel.app';
+  }
 
-    // Required Admin Credentials
-    if (
-      (trimmedEmail === 'mvdaicell@gmail.com' || trimmedEmail === 'mvdaicell') &&
-      trimmedPass === 'A!ce//@2026'
-    ) {
+  async signInWithGoogle() {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    return await this.client.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: this.getOAuthRedirectUrl()
+      }
+    });
+  }
+
+  async signInWithPassword(emailOrUsername, password) {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    let email = (emailOrUsername || '').trim().toLowerCase();
+    if (email === 'mvdaicell') {
+      email = 'mvdaicell@gmail.com';
+    }
+
+    return await this.client.auth.signInWithPassword({
+      email,
+      password: (password || '').trim()
+    });
+  }
+
+  async signOut() {
+    this.teardownRealtimeSubscription();
+    this.currentData = [];
+    this.data = { offices: [] };
+    if (!this.client) this.initClient();
+    if (!this.client) return;
+    await this.client.auth.signOut();
+  }
+
+  async getSession() {
+    if (!this.client) this.initClient();
+    if (!this.client) return null;
+    const { data, error } = await this.client.auth.getSession();
+    if (error) throw error;
+    return data?.session || null;
+  }
+
+  /**
+   * Verify authenticated email against public.authorized_users (case-insensitive)
+   * Returns { authorized: boolean, user?: object, error?: string }
+   */
+  async verifyAuthorizedUser(email) {
+    if (!this.client) this.initClient();
+    if (!this.client) {
+      return { authorized: false, error: 'Supabase client not initialized.' };
+    }
+
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    if (!normalizedEmail) {
       return {
-        success: true,
-        user: {
-          id: 'usr_mvdaicell',
-          email: 'mvdaicell@gmail.com',
-          full_name: 'MVD AI Cell Administrator',
-          role: 'super_admin',
-          designation: 'State Administrator',
-          district: 'Statewide'
-        }
+        authorized: false,
+        error: 'Access Denied: Your email is not authorized for the MVD Office Portal. Contact the IT Wing Administrator.'
       };
     }
 
     try {
-      if (this.client) {
-        const { data, error } = await this.client
-          .from('portal_users')
-          .select('id, email, full_name, role, designation, district, is_active, password')
-          .eq('email', trimmedEmail)
-          .maybeSingle();
+      const { data, error } = await this.client
+        .from('authorized_users')
+        .select('id, email, full_name, role, assigned_office_code, assigned_office_id, is_active')
+        .eq('email', normalizedEmail);
 
-        if (!error && data) {
-          if (data.password === trimmedPass) {
-            const user = { ...data };
-            delete user.password;
-            return { success: true, user };
-          } else {
-            return { success: false, error: 'Incorrect password for this user.' };
-          }
+      let matched = null;
+      if (!error && Array.isArray(data) && data.length > 0) {
+        matched = data.find(r => (r.email || '').trim().toLowerCase() === normalizedEmail) || null;
+      }
+
+      if (!matched) {
+        // Fallback case-insensitive check in case an admin inserted mixed-case manually
+        const { data: ilikeRows, error: ilikeErr } = await this.client
+          .from('authorized_users')
+          .select('id, email, full_name, role, assigned_office_code, assigned_office_id, is_active')
+          .ilike('email', normalizedEmail);
+
+        if (!ilikeErr && Array.isArray(ilikeRows)) {
+          matched = ilikeRows.find(r => (r.email || '').trim().toLowerCase() === normalizedEmail) || null;
         }
       }
-    } catch (e) {
-      console.warn('Database user check failed, using fallback check:', e);
-    }
 
-    return { success: false, error: 'Invalid username or password. Access denied.' };
+      if (!matched || matched.is_active === false) {
+        return {
+          authorized: false,
+          error: 'Access Denied: Your email is not authorized for the MVD Office Portal. Contact the IT Wing Administrator.'
+        };
+      }
+
+      return {
+        authorized: true,
+        user: {
+          id: matched.id,
+          email: matched.email,
+          full_name: matched.full_name || matched.email,
+          role: matched.role === 'Admin' ? 'Admin' : 'Office Viewer',
+          assigned_office_code: matched.assigned_office_code || null,
+          assigned_office_id: matched.assigned_office_id || null,
+          is_active: matched.is_active
+        }
+      };
+    } catch (err) {
+      console.error('Authorization verification error:', err);
+      return {
+        authorized: false,
+        error: 'Access Denied: Your email is not authorized for the MVD Office Portal. Contact the IT Wing Administrator.'
+      };
+    }
+  }
+
+  /**
+   * Fetch all authorized_users (Admin only via RLS)
+   */
+  async getAuthorizedUsers() {
+    if (!this.client) this.initClient();
+    const { data, error } = await this.client
+      .from('authorized_users')
+      .select('id, email, full_name, role, assigned_office_code, assigned_office_id, is_active, created_at')
+      .order('role', { ascending: true })
+      .order('email', { ascending: true });
+    if (error) throw error;
+    return data || [];
   }
 
   // --- MODULES CRUD ---
@@ -3773,8 +3869,10 @@ class RTOApp {
     // Pendency remarks search keyword
     this.remarksKeyword = '';
 
-    // Admin & CMS Workbench State
-    this.adminSession = null;
+    // Authentication & Role-Based Access State (Supabase Auth + authorized_users)
+    this.authSession = null;
+    this.authUser = null;
+    this.authInitialized = false;
     this.adminStudioActiveTab = 'offices';
     this.modules = [];
     this.menus = [];
@@ -3783,28 +3881,55 @@ class RTOApp {
     this.selectedMenuId = 'menu_premises';
   }
 
+  get adminSession() {
+    return this.isAdmin() ? this.authUser : null;
+  }
+
+  isAuthenticated() {
+    return Boolean(this.authSession && this.authUser);
+  }
+
+  isAdmin() {
+    return Boolean(this.authUser && this.authUser.role === 'Admin');
+  }
+
+  isOfficeViewer() {
+    return Boolean(this.authUser && this.authUser.role === 'Office Viewer');
+  }
+
   async init() {
+    localStorage.removeItem('rto_admin_session');
     this.bindDOMEvents();
     this.setupDataListeners();
 
-    // Check for existing active Admin session
-    try {
-      const saved = localStorage.getItem('rto_admin_session');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && (parsed.email === 'mvdaicell@gmail.com' || parsed.email === 'mvdaicell')) {
-          this.adminSession = parsed;
-        } else {
-          localStorage.removeItem('rto_admin_session');
-          this.adminSession = null;
-        }
+    window.addEventListener('popstate', () => {
+      if (!this.isAuthenticated()) {
+        this.showLoginGate();
+      } else if (window.location.pathname === '/login') {
+        window.history.replaceState({}, '', '/');
       }
-    } catch (e) {
-      this.adminSession = null;
-    }
-    this.updateAdminUI();
+    });
 
-    await this.refreshData();
+    // Listen to Supabase Auth state changes
+    if (this.supabaseService && this.supabaseService.client) {
+      this.supabaseService.client.auth.onAuthStateChange(async (event, session) => {
+        if (!this.authInitialized) return;
+        if (event === 'SIGNED_OUT' || !session) {
+          this.authSession = null;
+          this.authUser = null;
+          this.allOffices = [];
+          this.filteredOffices = [];
+          this.showLoginGate();
+        } else if (event === 'TOKEN_REFRESHED' && session) {
+          this.authSession = session;
+        } else if (event === 'SIGNED_IN' && session && !this.isAuthenticated()) {
+          await this.verifyAndEnterPortal(session);
+        }
+      });
+    }
+
+    await this.checkAuthAndInitialize();
+    this.authInitialized = true;
   }
 
   setupDataListeners() {
@@ -4061,32 +4186,41 @@ class RTOApp {
    * Router / View Switcher
    */
   navigateTo(viewId, pushHistory = true) {
+    // Route Guard 1: Unauthenticated users MUST be redirected to /login
+    if (!this.isAuthenticated()) {
+      this.showLoginGate();
+      return;
+    }
+
     if (viewId === 'config' || viewId === 'database') {
       this.navigateTo('dashboard');
       return;
     }
 
-    const adminTabs = [
-      'admin', 'offices', 'districts', 'directory', 'profile',
-      'manpower', 'testgrounds', 'map', 'vehicles', 'finances',
-      'itinventory', 'pendency', 'comparison', 'reports', 'schema'
+    // Route Guard 2: Role-Based Access Control (Admin vs Office Viewer)
+    const viewerAllowedViews = ['dashboard', 'directory', 'profile', 'reports'];
+    if (!this.isAdmin() && !viewerAllowedViews.includes(viewId)) {
+      console.warn('Access blocked for Office Viewer on view:', viewId);
+      if (viewId === 'admin' || viewId === 'offices' || viewId === 'schema' || viewId === 'survey') {
+        alert('Access Denied: Administrative privileges are required for this section.');
+      }
+      this.navigateTo('dashboard');
+      return;
+    }
+
+    const adminStudioViews = [
+      'admin', 'offices', 'districts', 'manpower', 'testgrounds',
+      'map', 'vehicles', 'finances', 'itinventory', 'pendency',
+      'comparison', 'schema'
     ];
 
-    if (viewId === 'admin' || adminTabs.includes(viewId)) {
-      if (!this.adminSession) {
-        this.pendingAdminView = viewId === 'admin' ? 'offices' : viewId;
-        this.openAdminLoginModal();
-        return;
-      }
-
+    if (adminStudioViews.includes(viewId)) {
       this.currentView = 'admin';
 
-      // Update sidebar active status
       document.querySelectorAll('.sidebar-nav-item').forEach(el => {
         el.classList.toggle('active', el.dataset.view === 'admin');
       });
 
-      // Show Admin Studio shell
       document.querySelectorAll('.app-view').forEach(viewEl => {
         viewEl.classList.add('hidden');
       });
@@ -4103,7 +4237,7 @@ class RTOApp {
       return;
     }
 
-    // Public Dashboard view
+    // Standard top-level view (dashboard, directory, profile, reports, survey)
     this.currentView = viewId;
 
     document.querySelectorAll('.sidebar-nav-item').forEach(el => {
@@ -4125,12 +4259,10 @@ class RTOApp {
     document.body.classList.remove('sidebar-open');
     document.body.classList.remove('sidebar-collapsed');
 
-    // Update mobile bottom nav active button
     document.querySelectorAll('.mobile-nav-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.view === viewId);
     });
 
-    // Scroll to top
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -4191,11 +4323,11 @@ class RTOApp {
         this.renderDistrictsView();
         break;
       case 'directory':
-        this.renderDirectoryView();
-        break;
+        this.navigateTo('directory');
+        return;
       case 'profile':
-        this.renderProfileView();
-        break;
+        this.navigateTo('profile');
+        return;
       case 'manpower':
         this.renderManpowerView();
         break;
@@ -4221,8 +4353,8 @@ class RTOApp {
         this.renderComparisonView();
         break;
       case 'reports':
-        this.renderReportsView();
-        break;
+        this.navigateTo('reports');
+        return;
       case 'admin':
         this.renderAdminView();
         break;
@@ -4559,9 +4691,11 @@ class RTOApp {
               <button class="btn btn-sm btn-primary" onclick="window.RTO_APP.openOfficeProfile('${office.id}')">
                 Profile
               </button>
-              <button class="btn btn-sm btn-outline" onclick="window.RTO_APP.openEditOfficeModal('${office.id}')" title="Edit & Update in Supabase">
-                <i class="fa-solid fa-pen-to-square"></i> Edit
-              </button>
+              ${this.isAdmin() ? `
+                <button class="btn btn-sm btn-outline" onclick="window.RTO_APP.openEditOfficeModal('${office.id}')" title="Edit & Update in Supabase">
+                  <i class="fa-solid fa-pen-to-square"></i> Edit
+                </button>
+              ` : ''}
               ${office.officeGps.valid || office.officeGps.mapsUrl ? `
                 <a href="${office.officeGps.mapsUrl || `https://www.google.com/maps?q=${office.officeGps.lat},${office.officeGps.lng}`}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-icon" title="Open Google Maps">
                   <i class="fa-solid fa-map-location-dot"></i>
@@ -5427,8 +5561,8 @@ class RTOApp {
   // MODALS: HEALTH SCORE & FINANCIALS & CONFIG
   // ==========================================
   showHealthScoreModal(officeId) {
-    if (!this.adminSession) {
-      this.openAdminLoginModal();
+    if (!this.isAdmin()) {
+      alert('Access Denied: Health Score analytics are restricted to Administrators.');
       return;
     }
     const o = this.allOffices.find(off => off.id === officeId);
@@ -5596,10 +5730,6 @@ class RTOApp {
       item.addEventListener('click', (e) => {
         e.preventDefault();
         const view = item.dataset.view;
-        if (view === 'admin' && !this.adminSession) {
-          this.openAdminLoginModal();
-          return;
-        }
         if (view) this.navigateTo(view);
       });
     });
@@ -5700,125 +5830,300 @@ class RTOApp {
   }
 
   // =========================================================================
-  // ADMIN AUTHENTICATION & SESSION MANAGEMENT
+  // SUPABASE AUTHENTICATION, /login ROUTE GUARD & AUTHORIZED_USERS ALLOWLIST
   // =========================================================================
-  openAdminLoginModal() {
-    const alertBox = document.getElementById('admin-login-alert');
-    if (alertBox) {
-      alertBox.classList.add('hidden');
-      alertBox.textContent = '';
+  async checkAuthAndInitialize() {
+    // Check for OAuth error returned in URL query or hash
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+    const oauthErr = searchParams.get('error_description') || hashParams.get('error_description') || searchParams.get('error');
+
+    if (oauthErr) {
+      window.history.replaceState({}, '', '/login');
+      this.showLoginGate(decodeURIComponent(oauthErr.replace(/\+/g, ' ')));
+      return;
     }
-    const emailEl = document.getElementById('admin-login-email');
-    const passEl = document.getElementById('admin-login-password');
-    if (emailEl) emailEl.value = '';
-    if (passEl) passEl.value = '';
-    const modal = document.getElementById('modal-admin-login');
-    if (modal) modal.classList.remove('hidden');
-    if (emailEl) emailEl.focus();
+
+    try {
+      const session = await this.supabaseService.getSession();
+      if (!session || !session.user) {
+        this.showLoginGate();
+        return;
+      }
+
+      await this.verifyAndEnterPortal(session);
+    } catch (err) {
+      console.error('Auth initialization failed:', err);
+      this.showLoginGate('Authentication check failed. Please sign in again.');
+    }
   }
 
-  fillAdminCredentials(email, password) {
-    const emailEl = document.getElementById('admin-login-email');
-    const passEl = document.getElementById('admin-login-password');
-    if (emailEl) emailEl.value = email;
-    if (passEl) passEl.value = password;
+  async verifyAndEnterPortal(session) {
+    const email = session?.user?.email || '';
+    const authCheck = await this.supabaseService.verifyAuthorizedUser(email);
+
+    if (!authCheck.authorized) {
+      await this.supabaseService.signOut();
+      this.authSession = null;
+      this.authUser = null;
+      this.showLoginGate(
+        authCheck.error || 'Access Denied: Your email is not authorized for the MVD Office Portal. Contact the IT Wing Administrator.'
+      );
+      return;
+    }
+
+    // Verified against Supabase Auth AND authorized_users!
+    this.authSession = session;
+    this.authUser = authCheck.user;
+    this.hideLoginGate();
+    this.applyRoleUI();
+
+    if (window.location.pathname === '/login' || window.location.search.includes('code=') || window.location.hash.includes('access_token=')) {
+      window.history.replaceState({}, '', '/');
+    }
+
+    this.supabaseService.setupRealtimeSubscription();
+    await this.refreshData();
+
+    // If user is scoped to an office, preselect it for quick My Office Profile access
+    if (this.authUser.assigned_office_id && this.allOffices.length > 0) {
+      const matchedOffice = this.allOffices.find(o => o.id === this.authUser.assigned_office_id);
+      if (matchedOffice) {
+        this.selectedOffice = matchedOffice;
+      }
+    }
+
+    this.navigateTo('dashboard');
   }
 
-  async handleAdminLogin(event) {
+  showLoginGate(errorMessage = '') {
+    const loginScreen = document.getElementById('auth-login-screen');
+    const appWrapper = document.getElementById('authenticated-portal-wrapper');
+    const errorBox = document.getElementById('portal-auth-error');
+
+    if (appWrapper) appWrapper.classList.add('hidden');
+    if (loginScreen) loginScreen.classList.remove('hidden');
+
+    if (errorBox) {
+      if (errorMessage) {
+        errorBox.textContent = errorMessage;
+        errorBox.classList.remove('hidden');
+      } else {
+        errorBox.textContent = '';
+        errorBox.classList.add('hidden');
+      }
+    }
+
+    if (window.location.pathname !== '/login') {
+      window.history.replaceState({}, '', '/login');
+    }
+  }
+
+  hideLoginGate() {
+    const loginScreen = document.getElementById('auth-login-screen');
+    const appWrapper = document.getElementById('authenticated-portal-wrapper');
+    const errorBox = document.getElementById('portal-auth-error');
+
+    if (errorBox) {
+      errorBox.textContent = '';
+      errorBox.classList.add('hidden');
+    }
+    if (loginScreen) loginScreen.classList.add('hidden');
+    if (appWrapper) appWrapper.classList.remove('hidden');
+  }
+
+  async loginWithGoogle() {
+    const btn = document.getElementById('btn-google-oauth-login');
+    const errorBox = document.getElementById('portal-auth-error');
+    if (errorBox) errorBox.classList.add('hidden');
+
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Redirecting to Google...';
+    }
+
+    try {
+      const { error } = await this.supabaseService.signInWithGoogle();
+      if (error) throw error;
+    } catch (err) {
+      console.error('Google OAuth error:', err);
+      if (errorBox) {
+        errorBox.textContent = err.message || 'Unable to launch Google login.';
+        errorBox.classList.remove('hidden');
+      }
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Login with Google</span>';
+      }
+    }
+  }
+
+  async loginWithPassword(event) {
     if (event) event.preventDefault();
-    const email = document.getElementById('admin-login-email')?.value.trim();
-    const password = document.getElementById('admin-login-password')?.value.trim();
-    const submitBtn = document.getElementById('btn-submit-admin-login');
-    const alertBox = document.getElementById('admin-login-alert');
 
-    if (!email || !password) {
-      if (alertBox) {
-        alertBox.textContent = 'Please enter both username and password.';
-        alertBox.classList.remove('hidden');
+    const emailInput = document.getElementById('portal-login-email');
+    const passInput = document.getElementById('portal-login-password');
+    const submitBtn = document.getElementById('btn-portal-login-submit');
+    const errorBox = document.getElementById('portal-auth-error');
+
+    const emailVal = emailInput ? emailInput.value.trim() : '';
+    const passVal = passInput ? passInput.value : '';
+
+    if (errorBox) errorBox.classList.add('hidden');
+    if (!emailVal || !passVal) {
+      if (errorBox) {
+        errorBox.textContent = 'Please enter both Email / Username and Password.';
+        errorBox.classList.remove('hidden');
       }
       return;
     }
 
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Verifying...';
+      submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Authenticating...';
     }
 
     try {
-      const res = await this.supabaseService.verifyAdminLogin(email, password);
-      if (res.success) {
-        this.adminSession = res.user;
-        localStorage.setItem('rto_admin_session', JSON.stringify(res.user));
-        this.closeModal('modal-admin-login');
-        this.updateAdminUI();
-        const targetView = this.pendingAdminView || 'admin';
-        this.pendingAdminView = null;
-        this.navigateTo(targetView);
-      } else {
-        if (alertBox) {
-          alertBox.textContent = res.error || 'Authentication failed. Please verify credentials.';
-          alertBox.classList.remove('hidden');
+      const { data, error } = await this.supabaseService.signInWithPassword(emailVal, passVal);
+      if (error) {
+        if (errorBox) {
+          errorBox.textContent = error.message || 'Invalid credentials. Please check your email and password.';
+          errorBox.classList.remove('hidden');
         }
+        return;
       }
+
+      if (!data?.session || !data?.user) {
+        throw new Error('Authentication did not return a valid session.');
+      }
+
+      await this.verifyAndEnterPortal(data.session);
     } catch (err) {
-      if (alertBox) {
-        alertBox.textContent = `Login error: ${err.message}`;
-        alertBox.classList.remove('hidden');
+      console.error('Password sign-in failed:', err);
+      if (errorBox) {
+        errorBox.textContent = err.message || 'Sign-in failed.';
+        errorBox.classList.remove('hidden');
       }
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = '<i class="fa-solid fa-shield-halved"></i> Authenticate & Enter Admin Studio';
+        submitBtn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Sign In to Portal';
       }
     }
   }
 
-  logoutAdmin() {
-    this.adminSession = null;
+  async signOutPortal() {
+    try {
+      await this.supabaseService.signOut();
+    } catch (err) {
+      console.warn('Sign out warning:', err);
+    }
+    this.authSession = null;
+    this.authUser = null;
+    this.allOffices = [];
+    this.filteredOffices = [];
+    this.selectedOffice = null;
     localStorage.removeItem('rto_admin_session');
-    this.updateAdminUI();
-    this.navigateTo('dashboard');
+
+    const passInput = document.getElementById('portal-login-password');
+    if (passInput) passInput.value = '';
+
+    this.applyRoleUI();
+    this.showLoginGate();
   }
 
-  updateAdminUI() {
+  openAdminLoginModal() {
+    if (!this.isAuthenticated()) {
+      this.showLoginGate();
+      return;
+    }
+    if (!this.isAdmin()) {
+      alert('Access Denied: Administrative privileges are required for this action.');
+    }
+  }
+
+  logoutAdmin() {
+    return this.signOutPortal();
+  }
+
+  applyRoleUI() {
+    const isAuth = this.isAuthenticated();
+    const isAdmin = this.isAdmin();
+
     const banner = document.getElementById('admin-active-bar');
-    const loginBtn = document.getElementById('btn-admin-login');
-    const userPill = document.getElementById('admin-user-pill');
-    const userName = document.getElementById('admin-user-name');
-    const userRole = document.getElementById('admin-user-role');
+    const emailEl = document.getElementById('portal-user-email');
+    const roleBadge = document.getElementById('portal-user-role-badge');
+    const officeBadge = document.getElementById('portal-user-office-badge');
+    const myOfficeBtn = document.getElementById('btn-my-office-profile');
+
     const lockBadge = document.getElementById('admin-lock-badge');
     const profEditBtn = document.getElementById('prof-edit-btn');
     const profDeleteBtn = document.getElementById('prof-delete-btn');
     const addOfficeBtn = document.getElementById('btn-admin-add-office');
     const healthElements = document.querySelectorAll('.admin-only-health');
+    const adminControls = document.querySelectorAll('.admin-only-control');
 
-    if (this.adminSession) {
+    if (isAuth && this.authUser) {
+      if (emailEl) emailEl.textContent = this.authUser.email;
+      if (roleBadge) {
+        if (isAdmin) {
+          roleBadge.className = 'portal-role-badge role-admin';
+          roleBadge.innerHTML = '<i class="fa-solid fa-shield-halved"></i> Admin';
+        } else {
+          roleBadge.className = 'portal-role-badge role-viewer';
+          roleBadge.innerHTML = '<i class="fa-solid fa-eye"></i> Office Viewer';
+        }
+      }
+      if (officeBadge) {
+        if (this.authUser.assigned_office_code) {
+          officeBadge.textContent = this.authUser.assigned_office_code;
+          officeBadge.classList.remove('hidden');
+        } else {
+          officeBadge.classList.add('hidden');
+        }
+      }
+      if (myOfficeBtn) {
+        if (this.authUser.assigned_office_id) {
+          myOfficeBtn.classList.remove('hidden');
+        } else {
+          myOfficeBtn.classList.add('hidden');
+        }
+      }
+    }
+
+    if (isAdmin) {
       if (banner) banner.classList.remove('hidden');
-      if (loginBtn) loginBtn.classList.add('hidden');
-      if (userPill) userPill.classList.remove('hidden');
-      if (userName) userName.textContent = this.adminSession.full_name || this.adminSession.email;
-      if (userRole) userRole.textContent = (this.adminSession.role || 'ADMIN').toUpperCase();
       if (lockBadge) lockBadge.innerHTML = '<i class="fa-solid fa-unlock text-emerald-400"></i>';
       if (profEditBtn) profEditBtn.classList.remove('hidden');
       if (profDeleteBtn) profDeleteBtn.classList.remove('hidden');
       if (addOfficeBtn) addOfficeBtn.classList.remove('hidden');
       healthElements.forEach(el => el.classList.remove('hidden'));
+      adminControls.forEach(el => el.classList.remove('hidden'));
     } else {
       if (banner) banner.classList.add('hidden');
-      if (loginBtn) loginBtn.classList.remove('hidden');
-      if (userPill) userPill.classList.add('hidden');
       if (lockBadge) lockBadge.innerHTML = '<i class="fa-solid fa-lock"></i>';
       if (profEditBtn) profEditBtn.classList.add('hidden');
       if (profDeleteBtn) profDeleteBtn.classList.add('hidden');
       if (addOfficeBtn) addOfficeBtn.classList.add('hidden');
       healthElements.forEach(el => el.classList.add('hidden'));
+      adminControls.forEach(el => el.classList.add('hidden'));
     }
+  }
+
+  updateAdminUI() {
+    this.applyRoleUI();
+  }
+
+  openAssignedOfficeProfile() {
+    if (!this.authUser || !this.authUser.assigned_office_id) return;
+    this.openOfficeProfile(this.authUser.assigned_office_id);
   }
 
   // =========================================================================
   // VIEW 12: ADMIN STUDIO (DYNAMIC CMS FOR MODULES, MENUS, FIELDS & OFFICES)
   // =========================================================================
   async renderAdminView() {
+    if (!this.isAdmin()) return;
     try {
       this.modules = await this.supabaseService.getModules();
       this.menus = await this.supabaseService.getMenus();
@@ -6013,8 +6318,8 @@ class RTOApp {
   }
 
   openAddOfficeModal() {
-    if (!this.adminSession) {
-      this.openAdminLoginModal();
+    if (!this.isAdmin()) {
+      alert('Access Denied: Administrative privileges are required for this action.');
       return;
     }
     const modal = document.getElementById('modal-add-office');
@@ -6024,8 +6329,8 @@ class RTOApp {
   async handleCreateOffice(event) {
     if (event) event.preventDefault();
 
-    if (!this.adminSession) {
-      this.openAdminLoginModal();
+    if (!this.isAdmin()) {
+      alert('Access Denied: Administrative privileges are required for this action.');
       return;
     }
 
@@ -6157,8 +6462,8 @@ class RTOApp {
   }
 
   async handleDeleteOffice(officeId) {
-    if (!this.adminSession) {
-      this.openAdminLoginModal();
+    if (!this.isAdmin()) {
+      alert('Access Denied: Administrative privileges are required for this action.');
       return;
     }
 
@@ -6259,6 +6564,7 @@ class RTOApp {
   }
 
   openModuleModal(moduleId = null) {
+    if (!this.isAdmin()) { alert('Access Denied: Admin role required.'); return; }
     const titleEl = document.getElementById('modal-module-title');
     const idEl = document.getElementById('module-edit-id');
     const nameEl = document.getElementById('module-edit-name');
@@ -6307,6 +6613,7 @@ class RTOApp {
 
   async handleSaveModule(event) {
     if (event) event.preventDefault();
+    if (!this.isAdmin()) { alert('Access Denied: Admin role required.'); return; }
     const id = document.getElementById('module-edit-id')?.value;
     const name = document.getElementById('module-edit-name')?.value.trim();
     const code = document.getElementById('module-edit-code')?.value.trim();
@@ -6337,6 +6644,7 @@ class RTOApp {
   }
 
   async deleteModule(moduleId) {
+    if (!this.isAdmin()) { alert('Access Denied: Admin role required.'); return; }
     const mod = this.modules.find(m => m.id === moduleId);
     if (!confirm(`Are you sure you want to delete module "${mod ? mod.name : moduleId}"?\nThis may also remove its sub-menus and fields.`)) {
       return;
@@ -6421,6 +6729,7 @@ class RTOApp {
   }
 
   openMenuModal(menuId = null) {
+    if (!this.isAdmin()) { alert('Access Denied: Admin role required.'); return; }
     const titleEl = document.getElementById('modal-menu-title');
     const idEl = document.getElementById('menu-edit-id');
     const modSelect = document.getElementById('menu-edit-module-id');
@@ -6472,6 +6781,7 @@ class RTOApp {
 
   async handleSaveMenu(event) {
     if (event) event.preventDefault();
+    if (!this.isAdmin()) { alert('Access Denied: Admin role required.'); return; }
     const id = document.getElementById('menu-edit-id')?.value;
     const module_id = document.getElementById('menu-edit-module-id')?.value;
     const name = document.getElementById('menu-edit-name')?.value.trim();
@@ -6507,6 +6817,7 @@ class RTOApp {
   }
 
   async deleteMenu(menuId) {
+    if (!this.isAdmin()) { alert('Access Denied: Admin role required.'); return; }
     const menu = this.menus.find(m => m.id === menuId);
     if (!confirm(`Are you sure you want to delete menu "${menu ? menu.name : menuId}"?\nThis may also delete all its associated fields.`)) {
       return;
@@ -6587,6 +6898,7 @@ class RTOApp {
   }
 
   openFieldModal(fieldId = null) {
+    if (!this.isAdmin()) { alert('Access Denied: Admin role required.'); return; }
     const titleEl = document.getElementById('modal-field-title');
     const idEl = document.getElementById('field-edit-id');
     const menuSelect = document.getElementById('field-edit-menu-id');
@@ -6672,6 +6984,7 @@ class RTOApp {
 
   async handleSaveField(event) {
     if (event) event.preventDefault();
+    if (!this.isAdmin()) { alert('Access Denied: Admin role required.'); return; }
     const id = document.getElementById('field-edit-id')?.value;
     const menu_id = document.getElementById('field-edit-menu-id')?.value;
     const label = document.getElementById('field-edit-label')?.value.trim();
@@ -6714,6 +7027,7 @@ class RTOApp {
   }
 
   async deleteField(fieldId) {
+    if (!this.isAdmin()) { alert('Access Denied: Admin role required.'); return; }
     const fld = this.fields.find(f => f.id === fieldId);
     if (!confirm(`Are you sure you want to delete field "${fld ? fld.label : fieldId}"?`)) {
       return;
@@ -6861,8 +7175,8 @@ class RTOApp {
   }
 
   async openEditOfficeModal(officeId = null) {
-    if (!this.adminSession) {
-      this.openAdminLoginModal();
+    if (!this.isAdmin()) {
+      alert('Access Denied: Administrative privileges are required for this action.');
       return;
     }
 
@@ -7138,6 +7452,7 @@ class RTOApp {
 
   async handleSaveOffice(event) {
     if (event) event.preventDefault();
+    if (!this.isAdmin()) { alert('Access Denied: Admin role required.'); return; }
 
     const officeId = document.getElementById('edit-office-id')?.value || this.editingOfficeId;
     const submitBtn = document.getElementById('btn-submit-update-office');
@@ -7306,6 +7621,7 @@ class RTOApp {
 
   async handlePublicSurveySubmit(event) {
     if (event) event.preventDefault();
+    if (!this.isAdmin()) { alert('Access Denied: Only Admins may modify database records.'); return; }
 
     const district = document.getElementById('survey-district')?.value.trim();
     const officeName = document.getElementById('survey-office_name')?.value.trim();

@@ -118,6 +118,24 @@ const server = http.createServer((req, res) => {
 
   fs.stat(filePath, (err, stats) => {
     if (err || !stats.isFile()) {
+      // SPA Fallback for clean routes like /login, /dashboard, etc. (when no file extension)
+      if (!path.extname(pathname)) {
+        const indexFile = path.join(PUBLIC_DIR, 'index.html');
+        fs.readFile(indexFile, (indexErr, htmlContent) => {
+          if (indexErr) {
+            res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end('<h1>404 Not Found</h1><p>index.html not found.</p>');
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-cache'
+          });
+          res.end(htmlContent);
+        });
+        return;
+      }
+
       res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end('<h1>404 Not Found</h1><p>The requested file does not exist.</p>');
       return;
