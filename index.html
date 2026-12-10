@@ -1392,6 +1392,9 @@
           <button type="button" class="admin-mode-tab-btn active" id="tab-btn-admin-offices" data-tab="offices" onclick="window.RTO_APP.switchAdminStudioTab('offices')">
             <i class="fa-solid fa-building-flag"></i> Office Management (<span id="admin-office-count-badge">100</span>)
           </button>
+          <button type="button" class="admin-mode-tab-btn" id="tab-btn-admin-users" data-tab="users" onclick="window.RTO_APP.switchAdminStudioTab('users')">
+            <i class="fa-solid fa-user-shield"></i> Authorized Users (<span id="admin-users-count-badge">0</span>)
+          </button>
           <button type="button" class="admin-mode-tab-btn" id="tab-btn-admin-districts" data-tab="districts" onclick="window.RTO_APP.switchAdminStudioTab('districts')">
             <i class="fa-solid fa-map-location-dot"></i> District Analysis
           </button>
@@ -1474,6 +1477,55 @@
               </thead>
               <tbody id="admin-offices-tbody">
                 <!-- Dynamically populated rows with Edit and Delete buttons -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 1B: Authorized Users Allowlist Panel -->
+        <div id="admin-studio-users-panel" class="admin-tab-panel hidden">
+          <div class="admin-office-toolbar">
+            <div class="search-box flex-grow">
+              <i class="fa-solid fa-magnifying-glass"></i>
+              <input type="text" id="admin-users-search-input" class="form-control" placeholder="Search authorized email, name, or office code..." oninput="window.RTO_APP.renderAdminAuthorizedUsersTable()">
+            </div>
+            <div class="filter-select-group">
+              <select id="admin-users-role-filter" class="form-control" onchange="window.RTO_APP.renderAdminAuthorizedUsersTable()">
+                <option value="">All Roles</option>
+                <option value="Admin">Admin</option>
+                <option value="Office Viewer">Office Viewer</option>
+              </select>
+            </div>
+            <div class="filter-select-group">
+              <select id="admin-users-status-filter" class="form-control" onchange="window.RTO_APP.renderAdminAuthorizedUsersTable()">
+                <option value="">All Statuses</option>
+                <option value="active">Active Only</option>
+                <option value="inactive">Inactive Only</option>
+              </select>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="window.RTO_APP.loadAdminAuthorizedUsers()">
+              <i class="fa-solid fa-rotate"></i> Refresh
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="window.RTO_APP.openAuthorizedUserModal()">
+              <i class="fa-solid fa-user-plus"></i> Add Authorized User
+            </button>
+          </div>
+
+          <div class="table-container mt-3">
+            <table class="data-table" id="admin-authorized-users-table">
+              <thead>
+                <tr>
+                  <th style="width: 44px;">#</th>
+                  <th>Email Address</th>
+                  <th>Name / Label</th>
+                  <th>Role</th>
+                  <th>Assigned Office</th>
+                  <th>Status</th>
+                  <th style="text-align: right; min-width: 190px;">Admin Actions</th>
+                </tr>
+              </thead>
+              <tbody id="admin-authorized-users-tbody">
+                <!-- Dynamically populated from Supabase authorized_users -->
               </tbody>
             </table>
           </div>
@@ -2671,6 +2723,71 @@
           <button type="button" class="btn btn-outline" onclick="window.RTO_APP.closeModal('modal-add-office')">Cancel</button>
           <button type="submit" class="btn btn-primary" id="btn-submit-add-office">
             <i class="fa-solid fa-plus-circle"></i> Create Office Record
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Add / Edit Authorized User -->
+  <div class="modal-overlay hidden" id="modal-authorized-user">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title">
+          <i class="fa-solid fa-user-shield text-primary"></i>
+          <div>
+            <h3 id="modal-auth-user-title">Add Authorized User</h3>
+            <span class="text-xs text-muted">Manage Allowlist &amp; Role-Based Access (`authorized_users`)</span>
+          </div>
+        </div>
+        <button class="modal-close-btn" onclick="window.RTO_APP.closeModal('modal-authorized-user')">×</button>
+      </div>
+      <form id="authorized-user-form" onsubmit="window.RTO_APP.handleSaveAuthorizedUser(event)">
+        <input type="hidden" id="auth-user-edit-id">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="font-bold text-sm" for="auth-user-email">Email Address <span class="text-danger">*</span></label>
+            <input type="email" id="auth-user-email" class="form-control" placeholder="e.g. officer@gmail.com" required>
+            <span class="text-xs text-muted mt-1 display-block">Must match the Google OAuth or Supabase Auth email (case-insensitive).</span>
+          </div>
+
+          <div class="form-group mt-3">
+            <label class="font-bold text-sm" for="auth-user-fullname">Full Name / Designation</label>
+            <input type="text" id="auth-user-fullname" class="form-control" placeholder="e.g. RTO Ernakulam / Officer Name">
+          </div>
+
+          <div class="form-row mt-3">
+            <div class="form-group col-6">
+              <label class="font-bold text-sm" for="auth-user-role">Portal Role <span class="text-danger">*</span></label>
+              <select id="auth-user-role" class="form-control" required>
+                <option value="Office Viewer">Office Viewer (Read-Only)</option>
+                <option value="Admin">Admin (Full Read/Write)</option>
+              </select>
+            </div>
+            <div class="form-group col-6">
+              <label class="font-bold text-sm" for="auth-user-office-code">Assigned Office Code</label>
+              <input type="text" id="auth-user-office-code" class="form-control" placeholder="e.g. KL01, KLE01, DTC SZ">
+            </div>
+          </div>
+
+          <div class="form-group mt-3">
+            <label class="font-bold text-sm" for="auth-user-office-id">Assigned Office (Optional Scope)</label>
+            <select id="auth-user-office-id" class="form-control" onchange="window.RTO_APP.handleAuthorizedUserOfficeChange(this.value)">
+              <option value="">-- Statewide / None --</option>
+            </select>
+          </div>
+
+          <div class="form-group mt-3">
+            <label class="checkbox-label" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input type="checkbox" id="auth-user-is-active" checked style="width:18px;height:18px;">
+              <span class="text-sm font-bold">Account Active (Allow Login)</span>
+            </label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="window.RTO_APP.closeModal('modal-authorized-user')">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-auth-user">
+            <i class="fa-solid fa-floppy-disk"></i> Save Authorized User
           </button>
         </div>
       </form>

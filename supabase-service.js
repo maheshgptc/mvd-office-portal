@@ -759,11 +759,58 @@ class SupabaseService {
     if (!this.client) this.initClient();
     const { data, error } = await this.client
       .from('authorized_users')
-      .select('id, email, full_name, role, assigned_office_code, assigned_office_id, is_active, created_at')
+      .select('id, email, full_name, role, assigned_office_code, assigned_office_id, is_active, created_at, updated_at')
       .order('role', { ascending: true })
       .order('email', { ascending: true });
     if (error) throw error;
     return data || [];
+  }
+
+  async saveAuthorizedUser(userData) {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    const normalizedEmail = (userData.email || '').trim().toLowerCase();
+    if (!normalizedEmail) throw new Error('Email address is required.');
+
+    const payload = {
+      email: normalizedEmail,
+      full_name: (userData.full_name || '').trim() || normalizedEmail,
+      role: userData.role === 'Admin' ? 'Admin' : 'Office Viewer',
+      assigned_office_id: userData.assigned_office_id || null,
+      assigned_office_code: (userData.assigned_office_code || '').trim() || null,
+      is_active: userData.is_active !== false,
+      updated_at: new Date().toISOString()
+    };
+
+    if (userData.id) {
+      const { data, error } = await this.client
+        .from('authorized_users')
+        .update(payload)
+        .eq('id', userData.id)
+        .select();
+      if (error) throw error;
+      return data && data[0] ? data[0] : { ...payload, id: userData.id };
+    } else {
+      const { data, error } = await this.client
+        .from('authorized_users')
+        .insert([payload])
+        .select();
+      if (error) throw error;
+      return data && data[0] ? data[0] : payload;
+    }
+  }
+
+  async deleteAuthorizedUser(userId) {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    const { error } = await this.client
+      .from('authorized_users')
+      .delete()
+      .eq('id', userId);
+    if (error) throw error;
+    return true;
   }
 
   // --- MODULES CRUD ---

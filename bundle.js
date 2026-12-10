@@ -2373,11 +2373,58 @@ class SupabaseService {
     if (!this.client) this.initClient();
     const { data, error } = await this.client
       .from('authorized_users')
-      .select('id, email, full_name, role, assigned_office_code, assigned_office_id, is_active, created_at')
+      .select('id, email, full_name, role, assigned_office_code, assigned_office_id, is_active, created_at, updated_at')
       .order('role', { ascending: true })
       .order('email', { ascending: true });
     if (error) throw error;
     return data || [];
+  }
+
+  async saveAuthorizedUser(userData) {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    const normalizedEmail = (userData.email || '').trim().toLowerCase();
+    if (!normalizedEmail) throw new Error('Email address is required.');
+
+    const payload = {
+      email: normalizedEmail,
+      full_name: (userData.full_name || '').trim() || normalizedEmail,
+      role: userData.role === 'Admin' ? 'Admin' : 'Office Viewer',
+      assigned_office_id: userData.assigned_office_id || null,
+      assigned_office_code: (userData.assigned_office_code || '').trim() || null,
+      is_active: userData.is_active !== false,
+      updated_at: new Date().toISOString()
+    };
+
+    if (userData.id) {
+      const { data, error } = await this.client
+        .from('authorized_users')
+        .update(payload)
+        .eq('id', userData.id)
+        .select();
+      if (error) throw error;
+      return data && data[0] ? data[0] : { ...payload, id: userData.id };
+    } else {
+      const { data, error } = await this.client
+        .from('authorized_users')
+        .insert([payload])
+        .select();
+      if (error) throw error;
+      return data && data[0] ? data[0] : payload;
+    }
+  }
+
+  async deleteAuthorizedUser(userId) {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    const { error } = await this.client
+      .from('authorized_users')
+      .delete()
+      .eq('id', userId);
+    if (error) throw error;
+    return true;
   }
 
   // --- MODULES CRUD ---
@@ -3872,6 +3919,7 @@ class RTOApp {
     this.authUser = null;
     this.authInitialized = false;
     this.adminStudioActiveTab = 'offices';
+    this.authorizedUsers = [];
     this.modules = [];
     this.menus = [];
     this.fields = [];
@@ -4395,8 +4443,8 @@ class RTOApp {
         this.renderComparisonView();
         break;
       case 'reports':
-        this.renderReportsView();
-        break;
+        this.navigateTo('reports');
+        return;
       case 'admin':
         this.renderAdminView();
         break;
@@ -6198,6 +6246,7 @@ class RTOApp {
 
       this.populateAdminDistrictFilter();
       this.renderAdminOfficesTable();
+      await this.loadAdminAuthorizedUsers();
       this.renderModulesCol();
       this.renderMenusCol();
       this.renderFieldsCol();
@@ -6240,15 +6289,18 @@ class RTOApp {
       case 'offices':
         this.renderAdminOfficesTable();
         break;
+      case 'users':
+        this.loadAdminAuthorizedUsers();
+        break;
       case 'districts':
         this.renderDistrictsView();
         break;
       case 'directory':
-        this.renderDirectoryView();
-        break;
+        this.navigateTo('directory');
+        return;
       case 'profile':
-        this.renderProfileView();
-        break;
+        this.navigateTo('profile');
+        return;
       case 'manpower':
         this.renderManpowerView();
         break;
@@ -6277,8 +6329,8 @@ class RTOApp {
         this.renderComparisonView();
         break;
       case 'reports':
-        this.renderReportsView();
-        break;
+        this.navigateTo('reports');
+        return;
       case 'schema':
         // Schema builder is already active
         break;
@@ -6365,6 +6417,238 @@ class RTOApp {
         </td>
       </tr>
     `).join('');
+  }
+
+  // =========================================================================
+  // ADMIN STUDIO: AUTHORIZED USERS ALLOWLIST MANAGEMENT
+  // =========================================================================
+  async loadAdminAuthorizedUsers() {
+    if (!this.isAdmin()) return;
+    const tbody = document.getElementById('admin-authorized-users-tbody');
+    if (tbody) {
+      tbody.innerHTML = '<tr><td colspan="7" class="text-center p-4 text-muted"><i class="fa-solid fa-spinner fa-spin"></i> Loading authorized users from Supabase...</td></tr>';
+    }
+    try {
+      this.authorizedUsers = await this.supabaseService.getAuthorizedUsers();
+      const badge = document.getElementById('admin-users-count-badge');
+      if (badge) badge.textContent = this.authorizedUsers.length;
+      this.renderAdminAuthorizedUsersTable();
+    } catch (err) {
+      console.error('Failed to load authorized_users:', err);
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="7" class="text-danger p-4">Error loading authorized users: ${err.message}</td></tr>`;
+      }
+    }
+  }
+
+  renderAdminAuthorizedUsersTable() {
+    const tbody = document.getElementById('admin-authorized-users-tbody');
+    const badge = document.getElementById('admin-users-count-badge');
+    if (badge) badge.textContent = this.authorizedUsers.length;
+    if (!tbody) return;
+
+    const search = (document.getElementById('admin-users-search-input')?.value || '').toLowerCase().trim();
+    const roleFilter = document.getElementById('admin-users-role-filter')?.value || '';
+    const statusFilter = document.getElementById('admin-users-status-filter')?.value || '';
+
+    const list = (this.authorizedUsers || []).filter(u => {
+      if (roleFilter && u.role !== roleFilter) return false;
+      if (statusFilter === 'active' && u.is_active === false) return false;
+      if (statusFilter === 'inactive' && u.is_active !== false) return false;
+      if (search) {
+        const hay = `${u.email} ${u.full_name || ''} ${u.assigned_office_code || ''} ${u.role}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" class="text-center p-4 text-muted">No matching authorized users found.</td></tr>';
+      return;
+    }
+
+    const currentEmail = (this.authUser?.email || '').toLowerCase();
+    const officeMap = new Map((this.allOffices || []).map(o => [o.id, o]));
+
+    tbody.innerHTML = list.map((u, idx) => {
+      const isSelf = (u.email || '').toLowerCase() === currentEmail;
+      const isAdminRole = u.role === 'Admin';
+      const officeObj = u.assigned_office_id ? officeMap.get(u.assigned_office_id) : null;
+      const officeLabel = officeObj ? `${officeObj.officeName}` : (u.assigned_office_code || 'Statewide / Unassigned');
+
+      return `
+        <tr>
+          <td class="text-xs text-muted">${idx + 1}</td>
+          <td>
+            <div class="font-bold text-navy">${u.email} ${isSelf ? '<span class="badge badge-subtle text-xs">You</span>' : ''}</div>
+          </td>
+          <td>${u.full_name || '—'}</td>
+          <td>
+            <span class="badge ${isAdminRole ? 'badge-warning' : 'badge-blue'}">
+              <i class="fa-solid ${isAdminRole ? 'fa-shield-halved' : 'fa-eye'}"></i> ${u.role}
+            </span>
+          </td>
+          <td>
+            <div class="text-sm">${officeLabel}</div>
+            ${u.assigned_office_code ? `<div class="text-xs text-muted">Code: ${u.assigned_office_code}</div>` : ''}
+          </td>
+          <td>
+            ${u.is_active !== false
+              ? '<span class="status-pill status-healthy">Active</span>'
+              : '<span class="status-pill status-critical">Inactive</span>'}
+          </td>
+          <td style="text-align: right;">
+            <div class="table-actions-cell" style="justify-content: flex-end;">
+              <button type="button" class="btn btn-xs btn-outline" onclick="window.RTO_APP.openAuthorizedUserModal('${u.id}')" title="Edit Authorized User">
+                <i class="fa-solid fa-pen-to-square"></i> Edit
+              </button>
+              <button type="button" class="btn btn-xs ${u.is_active !== false ? 'btn-warning' : 'btn-primary'}"
+                      ${isSelf ? 'disabled title="Cannot deactivate your own active session"' : `onclick="window.RTO_APP.toggleAuthorizedUserActive('${u.id}', ${u.is_active === false})"`}>
+                ${u.is_active !== false ? 'Disable' : 'Enable'}
+              </button>
+              <button type="button" class="btn btn-xs btn-danger"
+                      ${isSelf ? 'disabled title="Cannot delete your own active session"' : `onclick="window.RTO_APP.handleDeleteAuthorizedUser('${u.id}')"`}>
+                <i class="fa-solid fa-trash-can"></i>
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  openAuthorizedUserModal(userId = null) {
+    if (!this.isAdmin()) {
+      alert('Access Denied: Admin role required.');
+      return;
+    }
+
+    const titleEl = document.getElementById('modal-auth-user-title');
+    const idEl = document.getElementById('auth-user-edit-id');
+    const emailEl = document.getElementById('auth-user-email');
+    const nameEl = document.getElementById('auth-user-fullname');
+    const roleEl = document.getElementById('auth-user-role');
+    const codeEl = document.getElementById('auth-user-office-code');
+    const officeSel = document.getElementById('auth-user-office-id');
+    const activeEl = document.getElementById('auth-user-is-active');
+
+    if (officeSel) {
+      const sorted = [...(this.allOffices || [])].sort((a, b) => a.officeName.localeCompare(b.officeName));
+      officeSel.innerHTML = '<option value="">-- Statewide / None --</option>' +
+        sorted.map(o => `<option value="${o.id}">${o.officeName} (${o.district})</option>`).join('');
+    }
+
+    if (userId) {
+      const u = (this.authorizedUsers || []).find(item => item.id === userId);
+      if (!u) return;
+      if (titleEl) titleEl.textContent = 'Edit Authorized User';
+      if (idEl) idEl.value = u.id;
+      if (emailEl) emailEl.value = u.email || '';
+      if (nameEl) nameEl.value = u.full_name || '';
+      if (roleEl) roleEl.value = u.role === 'Admin' ? 'Admin' : 'Office Viewer';
+      if (codeEl) codeEl.value = u.assigned_office_code || '';
+      if (officeSel) officeSel.value = u.assigned_office_id || '';
+      if (activeEl) activeEl.checked = u.is_active !== false;
+    } else {
+      if (titleEl) titleEl.textContent = 'Add Authorized User';
+      if (idEl) idEl.value = '';
+      if (emailEl) emailEl.value = '';
+      if (nameEl) nameEl.value = '';
+      if (roleEl) roleEl.value = 'Office Viewer';
+      if (codeEl) codeEl.value = '';
+      if (officeSel) officeSel.value = '';
+      if (activeEl) activeEl.checked = true;
+    }
+
+    const modal = document.getElementById('modal-authorized-user');
+    if (modal) modal.classList.remove('hidden');
+    if (emailEl) emailEl.focus();
+  }
+
+  handleAuthorizedUserOfficeChange(officeId) {
+    const codeEl = document.getElementById('auth-user-office-code');
+    if (!codeEl || !officeId) return;
+    const off = (this.allOffices || []).find(o => o.id === officeId);
+    if (!off) return;
+    const m = (off.officeName || '').match(/^(KL\d+)/i);
+    if (m) {
+      codeEl.value = m[1].toUpperCase();
+    } else if ((off.officeName || '').toLowerCase().includes('dtc')) {
+      codeEl.value = off.officeName.replace('DTC ', 'DTC ').trim();
+    }
+  }
+
+  async handleSaveAuthorizedUser(event) {
+    if (event) event.preventDefault();
+    if (!this.isAdmin()) {
+      alert('Access Denied: Admin role required.');
+      return;
+    }
+
+    const btn = document.getElementById('btn-submit-auth-user');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
+    }
+
+    try {
+      const payload = {
+        id: document.getElementById('auth-user-edit-id')?.value || null,
+        email: document.getElementById('auth-user-email')?.value.trim(),
+        full_name: document.getElementById('auth-user-fullname')?.value.trim(),
+        role: document.getElementById('auth-user-role')?.value || 'Office Viewer',
+        assigned_office_code: document.getElementById('auth-user-office-code')?.value.trim() || null,
+        assigned_office_id: document.getElementById('auth-user-office-id')?.value || null,
+        is_active: Boolean(document.getElementById('auth-user-is-active')?.checked)
+      };
+
+      await this.supabaseService.saveAuthorizedUser(payload);
+      this.closeModal('modal-authorized-user');
+      await this.loadAdminAuthorizedUsers();
+      alert(`✓ Saved authorized user "${payload.email.toLowerCase()}" (${payload.role}).`);
+    } catch (err) {
+      console.error('Failed to save authorized user:', err);
+      alert(`Error saving user: ${err.message}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Authorized User';
+      }
+    }
+  }
+
+  async toggleAuthorizedUserActive(userId, nextState) {
+    if (!this.isAdmin()) return;
+    const u = (this.authorizedUsers || []).find(item => item.id === userId);
+    if (!u) return;
+    try {
+      await this.supabaseService.saveAuthorizedUser({
+        ...u,
+        is_active: Boolean(nextState)
+      });
+      await this.loadAdminAuthorizedUsers();
+    } catch (err) {
+      alert(`Failed to update user status: ${err.message}`);
+    }
+  }
+
+  async handleDeleteAuthorizedUser(userId) {
+    if (!this.isAdmin()) return;
+    const u = (this.authorizedUsers || []).find(item => item.id === userId);
+    if (!u) return;
+    if ((u.email || '').toLowerCase() === (this.authUser?.email || '').toLowerCase()) {
+      alert('You cannot delete your own currently logged-in Admin account.');
+      return;
+    }
+    if (!confirm(`Remove "${u.email}" (${u.role}) from the authorized_users allowlist?\nThey will immediately lose access to the portal.`)) {
+      return;
+    }
+    try {
+      await this.supabaseService.deleteAuthorizedUser(userId);
+      await this.loadAdminAuthorizedUsers();
+    } catch (err) {
+      alert(`Failed to remove user: ${err.message}`);
+    }
   }
 
   openAddOfficeModal() {
