@@ -2509,8 +2509,45 @@ class RTOApp {
       alert('Access Denied: Administrative privileges are required for this action.');
       return;
     }
+    const form = document.getElementById('add-office-form');
+    if (form) form.reset();
+    const selectedDistrict = document.getElementById('add-office-district')?.value || '';
+    this.populateAddOfficeNameDropdown(selectedDistrict);
     const modal = document.getElementById('modal-add-office');
     if (modal) modal.classList.remove('hidden');
+  }
+
+  populateAddOfficeNameDropdown(filterDistrict = '') {
+    const sel = document.getElementById('add-office-name');
+    if (!sel) return;
+    const prevVal = sel.value;
+
+    const officesList = (this.allOffices || []).filter(o => {
+      if (!filterDistrict) return true;
+      return (o.district || '').toLowerCase() === filterDistrict.trim().toLowerCase();
+    });
+
+    const uniqueNames = Array.from(
+      new Set(officesList.map(o => o.officeName || o.office_name).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b));
+
+    sel.innerHTML = '<option value="">-- Choose Office Name --</option>' +
+      uniqueNames.map(name => `<option value="${name.replace(/"/g, '&quot;')}">${name}</option>`).join('');
+
+    if (prevVal && uniqueNames.includes(prevVal)) {
+      sel.value = prevVal;
+    }
+  }
+
+  handleAddOfficeNameSelect(officeName) {
+    if (!officeName) return;
+    const districtEl = document.getElementById('add-office-district');
+    if (districtEl && !districtEl.value) {
+      const matched = (this.allOffices || []).find(o => (o.officeName || o.office_name) === officeName);
+      if (matched && matched.district) {
+        districtEl.value = matched.district;
+      }
+    }
   }
 
   async handleCreateOffice(event) {

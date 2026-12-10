@@ -2570,8 +2570,8 @@
         <div class="modal-body modal-scrollable">
           <div class="form-dynamic-grid">
             <div class="form-group col-6">
-              <label class="font-bold text-sm">District <span class="text-danger">*</span></label>
-              <select id="add-office-district" class="form-control" required>
+              <label class="font-bold text-sm" for="add-office-district">District <span class="text-danger">*</span></label>
+              <select id="add-office-district" class="form-control" required onchange="window.RTO_APP.populateAddOfficeNameDropdown(this.value)">
                 <option value="">-- Choose District --</option>
                 <option value="Thiruvananthapuram">Thiruvananthapuram</option>
                 <option value="Kollam">Kollam</option>
@@ -2590,8 +2590,10 @@
               </select>
             </div>
             <div class="form-group col-6">
-              <label class="font-bold text-sm">Office Name <span class="text-danger">*</span></label>
-              <input type="text" id="add-office-name" class="form-control" placeholder="e.g. KL75, Sub RTO ..." required>
+              <label class="font-bold text-sm" for="add-office-name">Office Name <span class="text-danger">*</span></label>
+              <select id="add-office-name" class="form-control" required onchange="window.RTO_APP.handleAddOfficeNameSelect(this.value)">
+                <option value="">-- Choose Office Name --</option>
+              </select>
             </div>
             <div class="form-group col-4">
               <label class="font-bold text-sm">Building Type</label>
@@ -2636,19 +2638,21 @@
               <label class="font-bold text-sm">DTC / In Charge</label>
               <input type="text" id="add-office-dtc-name" class="form-control" placeholder="DTC Officer name">
             </div>
-            <div class="form-group col-6">
-              <label class="font-bold text-sm">MVI Sanctioned / Available</label>
-              <div class="d-flex gap-2">
-                <input type="number" id="add-office-mvi-sanc" class="form-control" placeholder="Sanc" value="2">
-                <input type="number" id="add-office-mvi-avail" class="form-control" placeholder="Avail" value="2">
-              </div>
+            <div class="form-group col-3">
+              <label class="font-bold text-sm" for="add-office-mvi-sanc">MVI Sanctioned</label>
+              <input type="number" id="add-office-mvi-sanc" class="form-control" placeholder="0" value="2" min="0">
             </div>
-            <div class="form-group col-6">
-              <label class="font-bold text-sm">AMVI Sanctioned / Available</label>
-              <div class="d-flex gap-2">
-                <input type="number" id="add-office-amvi-sanc" class="form-control" placeholder="Sanc" value="4">
-                <input type="number" id="add-office-amvi-avail" class="form-control" placeholder="Avail" value="4">
-              </div>
+            <div class="form-group col-3">
+              <label class="font-bold text-sm" for="add-office-mvi-avail">MVI Available</label>
+              <input type="number" id="add-office-mvi-avail" class="form-control" placeholder="0" value="2" min="0">
+            </div>
+            <div class="form-group col-3">
+              <label class="font-bold text-sm" for="add-office-amvi-sanc">AMVI Sanctioned</label>
+              <input type="number" id="add-office-amvi-sanc" class="form-control" placeholder="0" value="4" min="0">
+            </div>
+            <div class="form-group col-3">
+              <label class="font-bold text-sm" for="add-office-amvi-avail">AMVI Available</label>
+              <input type="number" id="add-office-amvi-avail" class="form-control" placeholder="0" value="4" min="0">
             </div>
             <div class="form-group col-4">
               <label class="font-bold text-sm">Rent Dues (₹)</label>
