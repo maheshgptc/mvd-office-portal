@@ -218,10 +218,11 @@ class RTOApp {
   populateFilterDropdowns() {
     const districtSelect = document.getElementById('filter-district');
     const officeSelect = document.getElementById('filter-office');
+    const profSwitcher = document.getElementById('profile-office-switcher');
 
     if (districtSelect) {
-      const currentVal = districtSelect.value;
-      const districts = Array.from(new Set(this.allOffices.map(o => o.district))).sort();
+      const currentVal = districtSelect.value || this.filters.district;
+      const districts = Array.from(new Set(this.allOffices.map(o => o.district))).filter(Boolean).sort();
       districtSelect.innerHTML = '<option value="all">All Districts</option>';
       districts.forEach(d => {
         const opt = document.createElement('option');
@@ -233,16 +234,34 @@ class RTOApp {
     }
 
     if (officeSelect) {
-      const currentVal = officeSelect.value;
-      const offices = [...this.allOffices].sort((a, b) => a.officeName.localeCompare(b.officeName));
+      const currentVal = this.filters.office || officeSelect.value || 'all';
+      const officesForFilter = this.allOffices
+        .filter(o => this.filters.district === 'all' || o.district === this.filters.district)
+        .sort((a, b) => a.officeName.localeCompare(b.officeName));
+
       officeSelect.innerHTML = '<option value="all">All Offices</option>';
-      offices.forEach(o => {
+      officesForFilter.forEach(o => {
         const opt = document.createElement('option');
         opt.value = o.id;
         opt.textContent = `${o.officeName} (${o.district})`;
         officeSelect.appendChild(opt);
       });
-      if (currentVal && currentVal !== 'all') officeSelect.value = currentVal;
+
+      if (currentVal && currentVal !== 'all' && officesForFilter.some(o => o.id === currentVal)) {
+        officeSelect.value = currentVal;
+      } else {
+        officeSelect.value = 'all';
+        if (this.filters.office !== 'all') this.filters.office = 'all';
+      }
+    }
+
+    if (profSwitcher) {
+      const allSorted = [...this.allOffices].sort((a, b) => a.officeName.localeCompare(b.officeName));
+      profSwitcher.innerHTML = '<option value="">-- Choose Office --</option>' +
+        allSorted.map(o => `<option value="${o.id}">${o.officeName} (${o.district})</option>`).join('');
+      if (this.selectedOffice) {
+        profSwitcher.value = this.selectedOffice.id;
+      }
     }
   }
 
@@ -316,9 +335,33 @@ class RTOApp {
       return true;
     });
 
+    // Sync selectedOffice cleanly with active office filter so profile & dashboard views always match
+    if (this.filters.office && this.filters.office !== 'all') {
+      const picked = this.allOffices.find(o => o.id === this.filters.office);
+      if (picked) this.selectedOffice = picked;
+    } else if (this.filteredOffices.length > 0 && (!this.selectedOffice || !this.filteredOffices.some(o => o.id === this.selectedOffice.id))) {
+      this.selectedOffice = this.filteredOffices[0];
+    }
+
     this.tableState.currentPage = 1;
     this.renderCurrentView();
     this.updateFilterCountBadges();
+  }
+
+  selectOfficeFromDropdown(officeId) {
+    if (!officeId) return;
+    const picked = this.allOffices.find(o => o.id === officeId);
+    if (!picked) return;
+    this.selectedOffice = picked;
+    this.filters.office = picked.id;
+    const officeSelect = document.getElementById('filter-office');
+    if (officeSelect) officeSelect.value = picked.id;
+    this.applyFilters();
+    if (this.currentView !== 'profile') {
+      this.navigateTo('profile');
+    } else {
+      this.renderProfileView();
+    }
   }
 
   resetFilters() {
@@ -359,6 +402,7 @@ class RTOApp {
     if (ov) ov.checked = false;
     if (search) search.value = '';
 
+    this.populateFilterDropdowns();
     this.applyFilters();
   }
 
@@ -510,11 +554,11 @@ class RTOApp {
         this.renderDistrictsView();
         break;
       case 'directory':
-        this.navigateTo('directory');
-        return;
+        this.renderDirectoryView();
+        break;
       case 'profile':
-        this.navigateTo('profile');
-        return;
+        this.renderProfileView();
+        break;
       case 'manpower':
         this.renderManpowerView();
         break;
@@ -540,8 +584,8 @@ class RTOApp {
         this.renderComparisonView();
         break;
       case 'reports':
-        this.navigateTo('reports');
-        return;
+        this.renderReportsView();
+        break;
       case 'admin':
         this.renderAdminView();
         break;
@@ -567,7 +611,9 @@ class RTOApp {
     this.setElText('kpi-total-vehicles', state.totalVehicles);
     this.setElText('kpi-old-vehicles', `${state.vehiclesOver10Years} (${state.vehiclesOver10YearsPercent}%)`);
     this.setElText('kpi-total-dues', DataAdapter.formatCurrency(state.totalFinancialDues));
-    this.setElText('kpi-health-score', `${state.avgHealthScore}/100`);
+
+    // Render Selected Office Snapshot Card when user filters/selects a specific office
+    this.renderDashboardSelectedOfficeCard();
 
     // IT Workstation Assets
     let itWorkingPcs = 0;
@@ -586,21 +632,6 @@ class RTOApp {
     this.setElText('kpi-it-working-pcs', itWorkingPcs.toLocaleString());
     this.setElText('kpi-it-total-pcs', itTotalPcs.toLocaleString());
     this.setElText('kpi-it-faulty-pcs', `${itFaultyPcs} Faulty`);
-
-    // Health Score visual status
-    const healthBadge = document.getElementById('kpi-health-status-badge');
-    if (healthBadge) {
-      if (state.avgHealthScore >= 75) {
-        healthBadge.className = 'status-pill status-healthy';
-        healthBadge.textContent = 'Good Standing';
-      } else if (state.avgHealthScore >= 55) {
-        healthBadge.className = 'status-pill status-attention';
-        healthBadge.textContent = 'Attention Required';
-      } else {
-        healthBadge.className = 'status-pill status-critical';
-        healthBadge.textContent = 'Critical Situation';
-      }
-    }
 
     // Critical Alerts Banner
     const alertsContainer = document.getElementById('dashboard-critical-alerts');
@@ -667,6 +698,81 @@ class RTOApp {
     this.renderDashboardDistrictTable(districts);
   }
 
+  renderDashboardSelectedOfficeCard() {
+    const container = document.getElementById('dashboard-selected-office-card');
+    if (!container) return;
+
+    const showSingle = (this.filters.office !== 'all' || this.filteredOffices.length === 1) && this.filteredOffices.length > 0;
+    if (!showSingle) {
+      container.classList.add('hidden');
+      container.innerHTML = '';
+      return;
+    }
+
+    const o = this.filteredOffices[0];
+    this.selectedOffice = o;
+    const mapsUrl = o.officeGps.mapsUrl || (o.officeGps.valid ? `https://www.google.com/maps?q=${o.officeGps.lat},${o.officeGps.lng}` : '');
+
+    container.classList.remove('hidden');
+    container.innerHTML = `
+      <div class="snapshot-header">
+        <div class="snapshot-title-group">
+          <div class="d-flex align-items-center gap-2">
+            <span class="badge badge-primary">${o.district}</span>
+            <span class="badge badge-subtle">${o.buildingType}</span>
+            ${o.yearOfFunctioning && o.yearOfFunctioning !== 'N/A' ? `<span class="badge badge-subtle">Est. ${o.yearOfFunctioning}</span>` : ''}
+          </div>
+          <h3>${o.officeName}</h3>
+          <span class="text-xs text-muted">Area: ${o.totalArea.toLocaleString()} Sq Ft • Landline/PRO: ${o.landlinePro || 'Not Available'}</span>
+        </div>
+        <div class="d-flex gap-2">
+          ${mapsUrl ? `<a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm"><i class="fa-solid fa-location-dot text-danger"></i> Google Maps</a>` : ''}
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.RTO_APP.openOfficeProfile('${o.id}')">
+            <i class="fa-solid fa-id-badge"></i> Open Full Profile Dossier
+          </button>
+        </div>
+      </div>
+
+      <div class="snapshot-grid">
+        <div class="snapshot-box">
+          <div class="snapshot-box-label"><i class="fa-solid fa-user-tie text-primary"></i> Key Officers</div>
+          <div class="snapshot-box-val">
+            <div><strong>RTO:</strong> ${o.rtoName} ${o.rtoMobile ? `(${o.rtoMobile})` : ''}</div>
+            <div><strong>JRTO:</strong> ${o.jrtoName} ${o.jrtoMobile ? `(${o.jrtoMobile})` : ''}</div>
+            <div><strong>DTC:</strong> ${o.dtcName} ${o.dtcMobile ? `(${o.dtcMobile})` : ''}</div>
+          </div>
+        </div>
+
+        <div class="snapshot-box">
+          <div class="snapshot-box-label"><i class="fa-solid fa-users text-success"></i> Manpower Strength</div>
+          <div class="snapshot-box-val">
+            <div><strong>Total:</strong> ${o.totalAvailable} / ${o.totalSanctioned} Avail (${o.totalVacancy} Vacant)</div>
+            <div><strong>MVI:</strong> ${o.mviAvailable} / ${o.mviSanctioned} • <strong>AMVI:</strong> ${o.amviAvailable} / ${o.amviSanctioned}</div>
+            <div><strong>Clerks:</strong> ${o.clerkAvailable} / ${o.clerkSanctioned}</div>
+          </div>
+        </div>
+
+        <div class="snapshot-box">
+          <div class="snapshot-box-label"><i class="fa-solid fa-road text-indigo"></i> Test Grounds &amp; Fleet</div>
+          <div class="snapshot-box-val">
+            <div><strong>Own Ground:</strong> ${o.hasOwnGround ? 'Yes' : 'No'} (${o.dlGroundsCount} DL / ${o.cfGroundsCount} CF)</div>
+            <div><strong>Test Days:</strong> DL (${o.dlDays}) | CF (${o.cfDays})</div>
+            <div><strong>Fleet:</strong> ${o.totalVehicles} vehicles (${o.vehiclesOver10Years} &gt;10 yrs)</div>
+          </div>
+        </div>
+
+        <div class="snapshot-box">
+          <div class="snapshot-box-label"><i class="fa-solid fa-indian-rupee-sign text-danger"></i> Pending Dues</div>
+          <div class="snapshot-box-val">
+            <div><strong>Rent:</strong> ${DataAdapter.formatCurrency(o.rentDues)}</div>
+            <div><strong>Repair:</strong> ${DataAdapter.formatCurrency(o.repairDues)} • <strong>Fuel:</strong> ${DataAdapter.formatCurrency(o.fuelDues)}</div>
+            <div class="text-danger font-bold">Total: ${DataAdapter.formatCurrency(o.totalFinancialDues)}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   renderDashboardDistrictTable(districts) {
     const tbody = document.getElementById('dashboard-districts-tbody');
     if (!tbody) return;
@@ -684,7 +790,7 @@ class RTOApp {
         <td>${d.totalVehicles} <span class="text-xs text-muted">(${d.vehiclesOver10Years} >10y)</span></td>
         <td class="font-semibold text-danger">${DataAdapter.formatCurrency(d.totalFinancialDues)}</td>
         <td>
-          <span class="status-pill ${d.statusClass}">${d.status}${this.adminSession ? ` (${d.avgHealthScore})` : ''}</span>
+          <span class="status-pill ${d.statusClass}">${d.status}</span>
         </td>
         <td>
           <button class="btn btn-sm btn-outline" onclick="event.stopPropagation(); window.RTO_APP.drilldownDistrict('${d.district}')">
@@ -742,10 +848,6 @@ class RTOApp {
           <div>
             <span class="text-xs text-muted block">Pending Financial Dues</span>
             <span class="font-bold text-danger">${DataAdapter.formatCurrency(d.totalFinancialDues)}</span>
-          </div>
-          <div class="text-right admin-only-health ${this.adminSession ? '' : 'hidden'}">
-            <span class="text-xs text-muted block">Avg Health Score</span>
-            <span class="font-bold text-primary">${d.avgHealthScore} / 100</span>
           </div>
         </div>
 
@@ -821,7 +923,6 @@ class RTOApp {
             ${this.tableState.sortField === col.key ? (this.tableState.sortAsc ? ' ▲' : ' ▼') : ''}
           </th>
         `).join('')}
-        ${this.adminSession ? '<th>Health Score</th>' : ''}
         <th>Actions</th>
       </tr>
     `;
@@ -866,13 +967,6 @@ class RTOApp {
             if (val === false) val = '<span class="text-danger"><i class="fa-solid fa-xmark"></i> No</span>';
             return `<td>${val !== null && val !== undefined && val !== '' ? val : '—'}</td>`;
           }).join('')}
-          ${this.adminSession ? `
-            <td>
-              <button class="status-pill ${office.healthScore.statusClass}" onclick="event.stopPropagation(); window.RTO_APP.showHealthScoreModal('${office.id}')">
-                ${office.healthScore.score}/100 (${office.healthScore.rating})
-              </button>
-            </td>
-          ` : ''}
           <td>
             <div class="table-actions-cell" onclick="event.stopPropagation()">
               <button class="btn btn-sm btn-primary" onclick="window.RTO_APP.openOfficeProfile('${office.id}')">
@@ -943,6 +1037,10 @@ class RTOApp {
     }
 
     const o = this.selectedOffice;
+    const profSwitcher = document.getElementById('profile-office-switcher');
+    if (profSwitcher && profSwitcher.value !== o.id) {
+      profSwitcher.value = o.id;
+    }
 
     // Header
     this.setElText('prof-office-name', o.officeName);
@@ -950,14 +1048,6 @@ class RTOApp {
     this.setElText('prof-building-type', o.buildingType);
     this.setElText('prof-functioning-year', `Est. ${o.yearOfFunctioning}`);
     this.setElText('prof-area', `${o.totalArea.toLocaleString()} Sq Ft`);
-
-    // Health Score
-    const hsBadge = document.getElementById('prof-health-score-badge');
-    if (hsBadge) {
-      hsBadge.className = `status-pill ${o.healthScore.statusClass}`;
-      hsBadge.innerHTML = `<i class="fa-solid fa-heart-pulse"></i> Health Score: ${o.healthScore.score}/100 (${o.healthScore.rating})`;
-      hsBadge.onclick = () => this.showHealthScoreModal(o.id);
-    }
 
     // Google Maps Link
     const mapBtn = document.getElementById('prof-maps-btn');
@@ -1662,8 +1752,7 @@ class RTOApp {
       { label: 'CF Test Grounds', get: o => o.cfGroundsCount },
       { label: 'Total Fleet', get: o => o.totalVehicles },
       { label: 'Vehicles > 10 Yrs', get: o => o.vehiclesOver10Years },
-      { label: 'Total Financial Dues', get: o => DataAdapter.formatCurrency(o.totalFinancialDues) },
-      { label: 'Office Health Score', get: o => `<span class="status-pill ${o.healthScore.statusClass}">${o.healthScore.score}/100</span>` }
+      { label: 'Total Financial Dues', get: o => DataAdapter.formatCurrency(o.totalFinancialDues) }
     ];
 
     container.innerHTML = `
@@ -1745,45 +1834,8 @@ class RTOApp {
   }
 
   // ==========================================
-  // MODALS: HEALTH SCORE & FINANCIALS & CONFIG
+  // MODALS: FINANCIALS & CONFIG
   // ==========================================
-  showHealthScoreModal(officeId) {
-    if (!this.isAdmin()) {
-      alert('Access Denied: Health Score analytics are restricted to Administrators.');
-      return;
-    }
-    const o = this.allOffices.find(off => off.id === officeId);
-    if (!o) return;
-
-    const modal = document.getElementById('modal-health-score');
-    const title = document.getElementById('modal-hs-title');
-    const scoreVal = document.getElementById('modal-hs-score');
-    const ratingVal = document.getElementById('modal-hs-rating');
-    const listContainer = document.getElementById('modal-hs-factors-list');
-
-    if (title) title.textContent = `${o.officeName} - Health Score Calculation`;
-    if (scoreVal) scoreVal.textContent = `${o.healthScore.score}/100`;
-    if (ratingVal) {
-      ratingVal.className = `status-pill ${o.healthScore.statusClass}`;
-      ratingVal.textContent = o.healthScore.rating;
-    }
-
-    if (listContainer) {
-      listContainer.innerHTML = o.healthScore.factors.map(f => `
-        <div class="factor-row">
-          <div class="factor-row-header">
-            <span class="font-bold text-navy">${f.category}</span>
-            <span class="font-bold ${f.earned === f.weight ? 'text-success' : f.earned > 0 ? 'text-primary' : 'text-danger'}">
-              ${f.earned} / ${f.weight} pts
-            </span>
-          </div>
-          <p class="factor-row-desc">${f.description}</p>
-        </div>
-      `).join('');
-    }
-
-    if (modal) modal.classList.remove('hidden');
-  }
 
   showFinancialDrilldownModal(officeId) {
     const o = this.allOffices.find(off => off.id === officeId);
@@ -1948,6 +2000,9 @@ class RTOApp {
       if (el) {
         el.addEventListener('change', (e) => {
           this.filters[prop] = isCheckbox ? e.target.checked : e.target.value;
+          if (prop === 'district') {
+            this.populateFilterDropdowns();
+          }
           this.applyFilters();
         });
       }
@@ -2247,7 +2302,6 @@ class RTOApp {
     const profEditBtn = document.getElementById('prof-edit-btn');
     const profDeleteBtn = document.getElementById('prof-delete-btn');
     const addOfficeBtn = document.getElementById('btn-admin-add-office');
-    const healthElements = document.querySelectorAll('.admin-only-health');
     const adminControls = document.querySelectorAll('.admin-only-control');
 
     if (isAuth && this.authUser) {
@@ -2284,7 +2338,6 @@ class RTOApp {
       if (profEditBtn) profEditBtn.classList.remove('hidden');
       if (profDeleteBtn) profDeleteBtn.classList.remove('hidden');
       if (addOfficeBtn) addOfficeBtn.classList.remove('hidden');
-      healthElements.forEach(el => el.classList.remove('hidden'));
       adminControls.forEach(el => el.classList.remove('hidden'));
     } else {
       if (banner) banner.classList.add('hidden');
@@ -2292,7 +2345,6 @@ class RTOApp {
       if (profEditBtn) profEditBtn.classList.add('hidden');
       if (profDeleteBtn) profDeleteBtn.classList.add('hidden');
       if (addOfficeBtn) addOfficeBtn.classList.add('hidden');
-      healthElements.forEach(el => el.classList.add('hidden'));
       adminControls.forEach(el => el.classList.add('hidden'));
     }
   }

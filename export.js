@@ -53,9 +53,7 @@ class ReportExporter {
       'Fuel Due From': o.fuelDueFrom || 'Nil',
       'Fuel Remarks': o.fuelRemarks || 'Nil',
       'Other Expenses (₹)': o.otherExpensesAmount,
-      'Total Financial Dues (₹)': o.totalFinancialDues,
-      'Office Health Score': o.healthScore.score,
-      'Health Rating': o.healthScore.rating
+      'Total Financial Dues (₹)': o.totalFinancialDues
     }));
   }
 

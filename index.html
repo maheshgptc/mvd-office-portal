@@ -379,16 +379,6 @@
             <div class="kpi-arrow"><i class="fa-solid fa-arrow-right"></i></div>
           </div>
 
-          <div class="kpi-card kpi-card-teal admin-only-health hidden" onclick="window.RTO_APP.navigateTo('districts')">
-            <div class="kpi-icon bg-cyan-subtle text-cyan"><i class="fa-solid fa-heart-pulse"></i></div>
-            <div class="kpi-content">
-              <span class="kpi-label">AVG OFFICE HEALTH SCORE</span>
-              <div class="kpi-value text-primary" id="kpi-health-score">0/100</div>
-              <span class="kpi-sub" id="kpi-health-status-badge">Calculating...</span>
-            </div>
-            <div class="kpi-arrow"><i class="fa-solid fa-arrow-right"></i></div>
-          </div>
-
           <div class="kpi-card kpi-card-cyan" onclick="window.RTO_APP.navigateTo('itinventory')">
             <div class="kpi-icon bg-blue-subtle text-primary"><i class="fa-solid fa-server"></i></div>
             <div class="kpi-content">
@@ -399,6 +389,9 @@
             <div class="kpi-arrow"><i class="fa-solid fa-arrow-right"></i></div>
           </div>
         </div>
+
+        <!-- Selected Office Detailed Snapshot (Shown automatically when an office is selected) -->
+        <div id="dashboard-selected-office-card" class="selected-office-snapshot hidden"></div>
 
         <!-- Priority Alerts Stream -->
         <div class="section-title-row">
@@ -457,7 +450,7 @@
                   <th>Test Grounds</th>
                   <th>Fleet</th>
                   <th>Pending Dues</th>
-                  <th>Status & Health</th>
+                  <th>Status</th>
                   <th>Action</th>
                 </tr>
               </thead>
@@ -510,6 +503,13 @@
       <!-- VIEW 4: DETAILED OFFICE PROFILE                          -->
       <!-- ======================================================== -->
       <section id="view-profile" class="app-view hidden">
+        <div class="profile-switcher-bar">
+          <label for="profile-office-switcher"><i class="fa-solid fa-building-flag text-primary"></i> <strong>Select Office to View:</strong></label>
+          <select id="profile-office-switcher" class="form-control" onchange="window.RTO_APP.selectOfficeFromDropdown(this.value)">
+            <option value="">-- Choose Office --</option>
+          </select>
+        </div>
+
         <div class="profile-header-banner">
           <div class="profile-banner-left">
             <div class="profile-badge-row">
@@ -528,11 +528,6 @@
             </div>
           </div>
           <div class="profile-banner-right">
-            <div class="profile-health-block admin-only-health hidden">
-              <div id="prof-health-score-badge" class="status-pill status-healthy cursor-pointer" title="Click to view full transparent factor breakdown">
-                Health Score: 85/100 (Good)
-              </div>
-            </div>
             <div class="profile-action-buttons">
               <button class="btn btn-warning btn-sm hidden" id="prof-edit-btn" onclick="window.RTO_APP.openEditOfficeModal()" title="Edit this office record and save changes live in Supabase">
                 <i class="fa-solid fa-pen-to-square"></i> Edit Office
@@ -2150,7 +2145,7 @@
         <div class="section-header">
           <div>
             <h2>Multi-Office Side-by-Side Comparative Matrix</h2>
-            <p>Compare infrastructure, manpower, vehicle fleet, financial liabilities, and health scores across up to 4 offices.</p>
+            <p>Compare infrastructure, manpower, vehicle fleet, and financial liabilities across up to 4 offices.</p>
           </div>
         </div>
 
@@ -2759,35 +2754,6 @@
       <div class="modal-footer">
         <button class="btn btn-outline" onclick="window.RTO_APP.closeModal('modal-sheet-config')">Cancel</button>
         <button class="btn btn-primary" onclick="window.RTO_APP.saveDatabaseConfig()">Save & Connect</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal 2: Health Score Factor Breakdown -->
-  <div class="modal-overlay hidden" id="modal-health-score">
-    <div class="modal-card modal-lg">
-      <div class="modal-header">
-        <div class="modal-title">
-          <i class="fa-solid fa-heart-pulse text-primary"></i>
-          <h3 id="modal-hs-title">Office Health Score Breakdown</h3>
-        </div>
-        <button class="modal-close-btn" onclick="window.RTO_APP.closeModal('modal-health-score')">×</button>
-      </div>
-      <div class="modal-body">
-        <div class="health-score-header-box">
-          <div class="hs-score-large" id="modal-hs-score">85/100</div>
-          <div class="hs-meta">
-            <span class="status-pill status-healthy" id="modal-hs-rating">Good</span>
-            <p class="text-xs text-muted mt-1">
-              Transparent assessment computed mathematically across 6 statutory criteria (Max: 100 pts)
-            </p>
-          </div>
-        </div>
-
-        <div class="factors-list mt-3" id="modal-hs-factors-list"></div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-primary" onclick="window.RTO_APP.closeModal('modal-health-score')">Close</button>
       </div>
     </div>
   </div>
