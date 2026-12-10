@@ -1499,15 +1499,24 @@
             <div class="filter-select-group">
               <select id="admin-users-status-filter" class="form-control" onchange="window.RTO_APP.renderAdminAuthorizedUsersTable()">
                 <option value="">All Statuses</option>
-                <option value="active">Active Only</option>
-                <option value="inactive">Inactive Only</option>
+                <option value="active">Approved (Active)</option>
+                <option value="inactive">Pending Approval / Revoked</option>
               </select>
             </div>
             <button type="button" class="btn btn-outline btn-sm" onclick="window.RTO_APP.loadAdminAuthorizedUsers()">
               <i class="fa-solid fa-rotate"></i> Refresh
             </button>
+            <button type="button" class="btn btn-success btn-sm" id="btn-approve-all-users" onclick="window.RTO_APP.handleApproveAllPendingUsers()" title="Approve all pending users">
+              <i class="fa-solid fa-check-double"></i> Approve Pending (<span id="admin-pending-users-count">0</span>)
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="window.RTO_APP.openBulkAuthorizedUsersModal()" title="Paste multiple emails to add user list">
+              <i class="fa-solid fa-users-line"></i> Bulk Add List
+            </button>
             <button type="button" class="btn btn-primary btn-sm" onclick="window.RTO_APP.openAuthorizedUserModal()">
-              <i class="fa-solid fa-user-plus"></i> Add Authorized User
+              <i class="fa-solid fa-user-plus"></i> Add User
+            </button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="window.RTO_APP.handleClearNonAdminUsers()" title="Remove all non-admin users from allowlist">
+              <i class="fa-solid fa-user-xmark"></i> Clear Non-Admin
             </button>
           </div>
 
@@ -2780,14 +2789,61 @@
           <div class="form-group mt-3">
             <label class="checkbox-label" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
               <input type="checkbox" id="auth-user-is-active" checked style="width:18px;height:18px;">
-              <span class="text-sm font-bold">Account Active (Allow Login)</span>
+              <span class="text-sm font-bold">Approve Immediately (Allow Login)</span>
             </label>
+            <span class="text-xs text-muted mt-1 display-block">Uncheck to save as <strong>Pending Approval</strong> until approved in the Admin Studio user list.</span>
           </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" onclick="window.RTO_APP.closeModal('modal-authorized-user')">Cancel</button>
           <button type="submit" class="btn btn-primary" id="btn-submit-auth-user">
-            <i class="fa-solid fa-floppy-disk"></i> Save Authorized User
+            <i class="fa-solid fa-floppy-disk"></i> Save User
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Bulk Add Authorized User List -->
+  <div class="modal-overlay hidden" id="modal-bulk-authorized-users">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div class="modal-title">
+          <i class="fa-solid fa-users-line text-primary"></i>
+          <div>
+            <h3>Bulk Add User List</h3>
+            <span class="text-xs text-muted">Import multiple authorized email addresses to review &amp; approve</span>
+          </div>
+        </div>
+        <button class="modal-close-btn" onclick="window.RTO_APP.closeModal('modal-bulk-authorized-users')">×</button>
+      </div>
+      <form id="bulk-authorized-users-form" onsubmit="window.RTO_APP.handleBulkSaveAuthorizedUsers(event)">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="font-bold text-sm" for="bulk-auth-emails">Email Addresses (one per line or comma-separated) <span class="text-danger">*</span></label>
+            <textarea id="bulk-auth-emails" class="form-control" rows="6" placeholder="officer1@gmail.com&#10;officer2@gmail.com&#10;rto.ernakulam@gmail.com" required></textarea>
+          </div>
+          <div class="form-row mt-3">
+            <div class="form-group col-6">
+              <label class="font-bold text-sm" for="bulk-auth-role">Assign Role</label>
+              <select id="bulk-auth-role" class="form-control">
+                <option value="Office Viewer">Office Viewer (Read-Only)</option>
+                <option value="Admin">Admin (Full Read/Write)</option>
+              </select>
+            </div>
+            <div class="form-group col-6">
+              <label class="font-bold text-sm" for="bulk-auth-status">Approval Status</label>
+              <select id="bulk-auth-status" class="form-control">
+                <option value="pending">Pending Approval (Review &amp; Approve)</option>
+                <option value="approved">Approve Immediately</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="window.RTO_APP.closeModal('modal-bulk-authorized-users')">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-bulk-auth-users">
+            <i class="fa-solid fa-cloud-arrow-up"></i> Add Users to List
           </button>
         </div>
       </form>

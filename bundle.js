@@ -2427,6 +2427,68 @@ class SupabaseService {
     return true;
   }
 
+  async bulkAddAuthorizedUsers(entries, { role = 'Office Viewer', is_active = false } = {}) {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    const existing = await this.getAuthorizedUsers();
+    const existingSet = new Set(existing.map(u => (u.email || '').trim().toLowerCase()));
+
+    const uniqueNew = [];
+    const seen = new Set();
+    entries.forEach(item => {
+      const email = (typeof item === 'string' ? item : item.email || '').trim().toLowerCase();
+      if (!email || !email.includes('@')) return;
+      if (existingSet.has(email) || seen.has(email)) return;
+      seen.add(email);
+      uniqueNew.push({
+        email,
+        full_name: (typeof item === 'object' && item.full_name) ? item.full_name.trim() : email,
+        role: role === 'Admin' ? 'Admin' : 'Office Viewer',
+        assigned_office_code: (typeof item === 'object' && item.assigned_office_code) ? item.assigned_office_code : null,
+        assigned_office_id: (typeof item === 'object' && item.assigned_office_id) ? item.assigned_office_id : null,
+        is_active: Boolean(is_active),
+        updated_at: new Date().toISOString()
+      });
+    });
+
+    if (uniqueNew.length === 0) {
+      return { inserted: 0, skipped: entries.length };
+    }
+
+    const { error } = await this.client
+      .from('authorized_users')
+      .insert(uniqueNew);
+    if (error) throw error;
+
+    return { inserted: uniqueNew.length, skipped: entries.length - uniqueNew.length };
+  }
+
+  async approveAllPendingUsers() {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    const { data, error } = await this.client
+      .from('authorized_users')
+      .update({ is_active: true, updated_at: new Date().toISOString() })
+      .eq('is_active', false)
+      .select();
+    if (error) throw error;
+    return data ? data.length : 0;
+  }
+
+  async removeAllNonAdminUsers() {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    const { error } = await this.client
+      .from('authorized_users')
+      .delete()
+      .neq('role', 'Admin');
+    if (error) throw error;
+    return true;
+  }
+
   // --- MODULES CRUD ---
   async getModules() {
     if (!this.client) this.initClient();
@@ -6444,7 +6506,10 @@ class RTOApp {
   renderAdminAuthorizedUsersTable() {
     const tbody = document.getElementById('admin-authorized-users-tbody');
     const badge = document.getElementById('admin-users-count-badge');
-    if (badge) badge.textContent = this.authorizedUsers.length;
+    const pendingBadge = document.getElementById('admin-pending-users-count');
+    const pendingCount = (this.authorizedUsers || []).filter(u => u.is_active === false).length;
+    if (badge) badge.textContent = (this.authorizedUsers || []).length;
+    if (pendingBadge) pendingBadge.textContent = pendingCount;
     if (!tbody) return;
 
     const search = (document.getElementById('admin-users-search-input')?.value || '').toLowerCase().trim();
@@ -6494,8 +6559,8 @@ class RTOApp {
           </td>
           <td>
             ${u.is_active !== false
-              ? '<span class="status-pill status-healthy">Active</span>'
-              : '<span class="status-pill status-critical">Inactive</span>'}
+              ? '<span class="status-pill status-healthy"><i class="fa-solid fa-check"></i> Approved</span>'
+              : '<span class="status-pill status-attention"><i class="fa-solid fa-clock"></i> Pending Approval</span>'}
           </td>
           <td style="text-align: right;">
             <div class="table-actions-cell" style="justify-content: flex-end;">
@@ -6503,8 +6568,8 @@ class RTOApp {
                 <i class="fa-solid fa-pen-to-square"></i> Edit
               </button>
               <button type="button" class="btn btn-xs ${u.is_active !== false ? 'btn-warning' : 'btn-primary'}"
-                      ${isSelf ? 'disabled title="Cannot deactivate your own active session"' : `onclick="window.RTO_APP.toggleAuthorizedUserActive('${u.id}', ${u.is_active === false})"`}>
-                ${u.is_active !== false ? 'Disable' : 'Enable'}
+                      ${isSelf ? 'disabled title="Cannot revoke your own active session"' : `onclick="window.RTO_APP.toggleAuthorizedUserActive('${u.id}', ${u.is_active === false})"`}>
+                ${u.is_active !== false ? '<i class="fa-solid fa-ban"></i> Revoke' : '<i class="fa-solid fa-check"></i> Approve'}
               </button>
               <button type="button" class="btn btn-xs btn-danger"
                       ${isSelf ? 'disabled title="Cannot delete your own active session"' : `onclick="window.RTO_APP.handleDeleteAuthorizedUser('${u.id}')"`}>
@@ -6648,6 +6713,90 @@ class RTOApp {
       await this.loadAdminAuthorizedUsers();
     } catch (err) {
       alert(`Failed to remove user: ${err.message}`);
+    }
+  }
+
+  openBulkAuthorizedUsersModal() {
+    if (!this.isAdmin()) {
+      alert('Access Denied: Admin role required.');
+      return;
+    }
+    const form = document.getElementById('bulk-authorized-users-form');
+    if (form) form.reset();
+    const modal = document.getElementById('modal-bulk-authorized-users');
+    if (modal) modal.classList.remove('hidden');
+  }
+
+  async handleBulkSaveAuthorizedUsers(event) {
+    if (event) event.preventDefault();
+    if (!this.isAdmin()) return;
+
+    const raw = document.getElementById('bulk-auth-emails')?.value || '';
+    const role = document.getElementById('bulk-auth-role')?.value || 'Office Viewer';
+    const isActive = document.getElementById('bulk-auth-status')?.value === 'approved';
+
+    const emails = raw.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+    if (emails.length === 0) {
+      alert('Please enter at least one valid email address.');
+      return;
+    }
+
+    const btn = document.getElementById('btn-submit-bulk-auth-users');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Importing...';
+    }
+
+    try {
+      const res = await this.supabaseService.bulkAddAuthorizedUsers(emails, { role, is_active: isActive });
+      this.closeModal('modal-bulk-authorized-users');
+      await this.loadAdminAuthorizedUsers();
+      alert(`✓ Added ${res.inserted} user(s) to authorized_users (${res.skipped} duplicate/invalid skipped).`);
+    } catch (err) {
+      alert(`Bulk import failed: ${err.message}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> Add Users to List';
+      }
+    }
+  }
+
+  async handleApproveAllPendingUsers() {
+    if (!this.isAdmin()) return;
+    const pendingCount = (this.authorizedUsers || []).filter(u => u.is_active === false).length;
+    if (pendingCount === 0) {
+      alert('There are no pending users awaiting approval.');
+      return;
+    }
+    if (!confirm(`Approve all ${pendingCount} pending user(s) so they can sign in to the portal?`)) {
+      return;
+    }
+    try {
+      const count = await this.supabaseService.approveAllPendingUsers();
+      await this.loadAdminAuthorizedUsers();
+      alert(`✓ Approved ${count} user(s).`);
+    } catch (err) {
+      alert(`Failed to approve users: ${err.message}`);
+    }
+  }
+
+  async handleClearNonAdminUsers() {
+    if (!this.isAdmin()) return;
+    const nonAdminCount = (this.authorizedUsers || []).filter(u => u.role !== 'Admin').length;
+    if (nonAdminCount === 0) {
+      alert('Only Admin accounts remain in authorized_users.');
+      return;
+    }
+    if (!confirm(`Remove all ${nonAdminCount} non-Admin user(s) from authorized_users?\nOnly Admin accounts will remain authorized.`)) {
+      return;
+    }
+    try {
+      await this.supabaseService.removeAllNonAdminUsers();
+      await this.loadAdminAuthorizedUsers();
+      alert(`✓ Removed ${nonAdminCount} non-Admin user(s). Only Admin accounts remain.`);
+    } catch (err) {
+      alert(`Failed to clear non-Admin users: ${err.message}`);
     }
   }
 

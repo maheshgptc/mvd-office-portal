@@ -813,6 +813,68 @@ class SupabaseService {
     return true;
   }
 
+  async bulkAddAuthorizedUsers(entries, { role = 'Office Viewer', is_active = false } = {}) {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    const existing = await this.getAuthorizedUsers();
+    const existingSet = new Set(existing.map(u => (u.email || '').trim().toLowerCase()));
+
+    const uniqueNew = [];
+    const seen = new Set();
+    entries.forEach(item => {
+      const email = (typeof item === 'string' ? item : item.email || '').trim().toLowerCase();
+      if (!email || !email.includes('@')) return;
+      if (existingSet.has(email) || seen.has(email)) return;
+      seen.add(email);
+      uniqueNew.push({
+        email,
+        full_name: (typeof item === 'object' && item.full_name) ? item.full_name.trim() : email,
+        role: role === 'Admin' ? 'Admin' : 'Office Viewer',
+        assigned_office_code: (typeof item === 'object' && item.assigned_office_code) ? item.assigned_office_code : null,
+        assigned_office_id: (typeof item === 'object' && item.assigned_office_id) ? item.assigned_office_id : null,
+        is_active: Boolean(is_active),
+        updated_at: new Date().toISOString()
+      });
+    });
+
+    if (uniqueNew.length === 0) {
+      return { inserted: 0, skipped: entries.length };
+    }
+
+    const { error } = await this.client
+      .from('authorized_users')
+      .insert(uniqueNew);
+    if (error) throw error;
+
+    return { inserted: uniqueNew.length, skipped: entries.length - uniqueNew.length };
+  }
+
+  async approveAllPendingUsers() {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    const { data, error } = await this.client
+      .from('authorized_users')
+      .update({ is_active: true, updated_at: new Date().toISOString() })
+      .eq('is_active', false)
+      .select();
+    if (error) throw error;
+    return data ? data.length : 0;
+  }
+
+  async removeAllNonAdminUsers() {
+    if (!this.client) this.initClient();
+    if (!this.client) throw new Error('Supabase client not initialized.');
+
+    const { error } = await this.client
+      .from('authorized_users')
+      .delete()
+      .neq('role', 'Admin');
+    if (error) throw error;
+    return true;
+  }
+
   // --- MODULES CRUD ---
   async getModules() {
     if (!this.client) this.initClient();
